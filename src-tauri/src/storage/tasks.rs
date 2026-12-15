@@ -376,6 +376,41 @@ impl Vault {
         if !exists {
             return Err("请先接入项目".into());
         }
+        Self::insert_project_task(tx, project, draft, creator)
+    }
+
+    pub(crate) fn create_git_project_task(
+        &mut self,
+        root: &str,
+        git_id: &str,
+        draft: TaskDraft,
+        agent: &str,
+    ) -> Result<TaskResult, String> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        // 旧 Git 仓库只有远程地址，首个任务与本地项目一起提交。
+        tx.execute(
+            "INSERT INTO projects (id,root,git_id,default_id) VALUES (?1,?2,?3,?3)
+             ON CONFLICT(root) DO NOTHING",
+            params![Uuid::new_v4().to_string(), root, git_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let project: String = tx
+            .query_row("SELECT id FROM projects WHERE root=?1", [root], |row| {
+                row.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        Self::insert_project_task(tx, &project, draft, Some(agent))
+    }
+
+    fn insert_project_task(
+        tx: rusqlite::Transaction<'_>,
+        project: &str,
+        draft: TaskDraft,
+        creator: Option<&str>,
+    ) -> Result<TaskResult, String> {
         let created_by = creator.map(|name| required(name, "执行者")).transpose()?;
         if created_by.is_some() && draft.stages.is_empty() {
             return Err("AI 创建任务时请同时划分阶段".into());

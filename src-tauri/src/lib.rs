@@ -236,6 +236,12 @@ async fn project_save(
 }
 
 #[tauri::command]
+fn project_list(state: State<'_, AppState>) -> Result<Vec<storage::Project>, String> {
+    let current = state.vault.lock().map_err(|e| e.to_string())?;
+    current.as_ref().ok_or("请先打开记忆库")?.projects()
+}
+
+#[tauri::command]
 fn project_tasks(
     project_id: String,
     state: State<'_, AppState>,
@@ -1078,6 +1084,7 @@ pub fn run() {
             workspace_refresh,
             repository_add,
             project_save,
+            project_list,
             project_tasks,
             save_project_task,
             accept_project_task,

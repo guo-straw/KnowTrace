@@ -9,7 +9,7 @@ on:
       releaseTag:
         description: Release tag matching the project version
         required: true
-        default: v0.3.2
+        default: v0.3.3
         type: string
 
 permissions:
@@ -121,17 +121,17 @@ jobs:
           assert.equal(installers.length, 1, 'Expected one installer for this target');
           for (const path of installers) copyFileSync(path, join('release-assets', basename(path)));
           JS
-      - name: Verify Windows in-place upgrade from v0.3.1
+      - name: Verify Windows in-place upgrade from v0.3.2
         if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 5
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'KnowTrace_0.3.1_x64-setup.exe'
-          Invoke-WebRequest 'https://github.com/guo-straw/KnowTrace/releases/download/v0.3.1/KnowTrace_0.3.1_x64-setup.exe' -OutFile $baseline
-          if ((Get-FileHash $baseline).Hash -ne 'e6bc1d5fb767d526ff1a8ed17c0303c900889c15742be3773019aebb876dcfc6') {
-            throw 'Unexpected v0.3.1 installer checksum'
+          $baseline = Join-Path $env:RUNNER_TEMP 'KnowTrace_0.3.2_x64-setup.exe'
+          Invoke-WebRequest 'https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64-setup.exe' -OutFile $baseline
+          if ((Get-FileHash $baseline).Hash -ne '0cc64abb495b8e230a95e8831a601cd759cd5c1294faf2c98f01a74b05be7604') {
+            throw 'Unexpected v0.3.2 installer checksum'
           }
 
           function Invoke-KnowTraceSetup($installer, $options) {
@@ -142,7 +142,7 @@ jobs:
           $location = Join-Path $env:RUNNER_TEMP 'KnowTrace upgrade check'
           Invoke-KnowTraceSetup $baseline "/S /D=$location"
           $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KnowTrace'
-          if ((Get-ItemProperty $registration).DisplayVersion -ne '0.3.1') { throw 'Baseline install did not complete' }
+          if ((Get-ItemProperty $registration).DisplayVersion -ne '0.3.2') { throw 'Baseline install did not complete' }
 
           $data = Join-Path $env:APPDATA 'app.aimemory.desktop'
           New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -150,7 +150,7 @@ jobs:
           Set-Content -Path $marker -Value 'preserve user data'
           $executable = Join-Path $location 'knowtrace.exe'
           node scripts/test-windows-upgrade.mjs baseline $executable $data
-          if ($LASTEXITCODE -ne 0) { throw 'The 0.3.1 memory fixture failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'The 0.3.2 memory fixture failed' }
           Set-ItemProperty -Path $registration -Name 'UninstallString' -Value ('"' + (Join-Path $location 'uninstall-disabled-for-test.exe') + '"')
 
           $candidate = (Resolve-Path "release-assets/KnowTrace_$($env:RELEASE_VERSION)_x64-setup.exe").Path
@@ -189,10 +189,10 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## 本次更新
 
-          - 按目录管理项目，可同时接入 Git 和文件夹。新记忆按项目指定默认归档仓库，检索默认合并两个来源。
-          - 侧栏新增「项目任务」。用户可预设阶段、权重和验收要求，AI 可通过 MCP 创建任务、领取阶段和上报进度。知迹按权重计算总进度。
-          - 不同 AI 可并行负责不同阶段，按用户明确要求交接。点击色块只看当前助手在该阶段的上报，再点一次恢复完整历史。
-          - 升级后到「设置与接入 → 记忆库与仓库」核对项目和默认归档位置，在「MCP 接入」中更新助手规则。
+          - 修复旧 Git 仓库能检索记忆，却无法创建项目任务的问题。只接入 Git 即可使用任务功能。
+          - 在「项目任务」中选择尚未绑定目录的 Git 仓库，点击「关联目录并新建任务」，选择对应的本地目录即可创建任务。
+          - AI 通过 MCP 首次创建任务时，知迹会根据当前目录的 Git 远程地址匹配已接入的仓库，自动关联本地仓库根目录。仅查询任务不会创建项目。
+          - 任务页会自动显示 MCP 新建的项目和任务。同一仓库的多个本地副本共享 Git 记忆，任务和进度按项目分别保存。
 
           ## 安装与升级
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::{Project, StageDraft, TaskChange, TaskDraft};
+use std::collections::BTreeSet;
 
 pub(crate) const NAMES: [&str; 7] = [
     "list_project_tasks",
@@ -91,6 +92,20 @@ enum Request {
     },
 }
 
+fn registered_checkout(root: &Path, cwd: &Path) -> Result<(String, String), String> {
+    let directory = cwd
+        .canonicalize()
+        .map_err(|e| format!("无法访问项目目录：{e}"))?;
+    let checkout = crate::code_context::resolve_repositories(&BTreeSet::from([directory]))
+        .into_iter()
+        .next()
+        .ok_or("当前目录未接入项目")?;
+    let known = repositories(root)?;
+    let repo = resolve_repository(&known, Some(&checkout.remote), cwd)
+        .map_err(|_| "当前 Git 仓库未接入项目")?;
+    Ok((checkout.root, repo.id.clone()))
+}
+
 pub(super) fn call(
     server: &MemoryServer,
     name: &str,
@@ -112,17 +127,21 @@ pub(super) fn call(
     server
         .with_vault(&root, |vault| {
             let projects = vault.projects()?;
-            let project = &Project::matching(&projects, &cwd)
-                .ok_or("当前目录未接入项目")?
-                .id;
+            let project = Project::matching(&projects, &cwd)
+                .map(|p| p.id.as_str())
+                .ok_or("当前目录未接入项目");
             let result = match request {
                 Request::ListProjectTasks {} => {
+                    let Ok(project) = project else {
+                        registered_checkout(&root, &cwd)?;
+                        return Ok(json!({"projectId":null,"tasks":[]}));
+                    };
                     return Ok(
                         json!({"projectId":project,"tasks":vault.project_tasks(project,false)?}),
-                    )
+                    );
                 }
                 Request::GetProjectTask { task_id } => {
-                    return Ok(json!({"task":vault.project_task(project,&task_id)?}))
+                    return Ok(json!({"task":vault.project_task(project?,&task_id)?}))
                 }
                 Request::CreateProjectTask {
                     agent,
@@ -130,16 +149,20 @@ pub(super) fn call(
                     description,
                     needs_review,
                     stages,
-                } => vault.create_project_task(
-                    project,
-                    TaskDraft {
+                } => {
+                    let draft = TaskDraft {
                         title,
                         description,
                         needs_review,
                         stages,
-                    },
-                    Some(&agent),
-                )?,
+                    };
+                    if let Ok(project) = project {
+                        vault.create_project_task(project, draft, Some(&agent))?
+                    } else {
+                        let (path, git_id) = registered_checkout(&root, &cwd)?;
+                        vault.create_git_project_task(&path, &git_id, draft, &agent)?
+                    }
+                }
                 Request::ClaimProjectTask {
                     task_id,
                     stage_id,
@@ -147,7 +170,7 @@ pub(super) fn call(
                     stages,
                     edit_token,
                 } => vault.change_task(
-                    project,
+                    project?,
                     &task_id,
                     TaskChange::Claim {
                         stage_id,
@@ -162,7 +185,7 @@ pub(super) fn call(
                     edit_token,
                     stages,
                 } => vault.change_task(
-                    project,
+                    project?,
                     &task_id,
                     TaskChange::Adjust {
                         token: edit_token,
@@ -174,7 +197,7 @@ pub(super) fn call(
                     stage_id,
                     agent,
                 } => vault.change_task(
-                    project,
+                    project?,
                     &task_id,
                     TaskChange::Claim {
                         stage_id: Some(stage_id),
@@ -191,7 +214,7 @@ pub(super) fn call(
                     progress,
                     message,
                 } => vault.change_task(
-                    project,
+                    project?,
                     &task_id,
                     TaskChange::Report {
                         stage_id,

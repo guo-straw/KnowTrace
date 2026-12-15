@@ -65,7 +65,7 @@ onMounted(() => {
   timer = setInterval(() => { if (!document.hidden && !saving.value) void refresh(); }, 3000);
 });
 onUnmounted(() => { request++; clearInterval(timer); });
-defineExpose({ refresh });
+defineExpose({ refresh, edit });
 
 function toggle(taskId: string, stageId?: string) {
   if (!stageId) {

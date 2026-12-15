@@ -7,7 +7,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { Activity, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronRight, CircleAlert, Clock3, Database, FileText, FolderOpen, GitBranch, History, Link2, ListChecks, ListTree, Orbit, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2, X } from 'lucide-vue-next';
-import { archiveRetry, archiveStatus, changeMemoryFile, chooseAttachment, chooseWorkspace, memoryGraph, memoryChangeState, memoryRead, memorySave, memoryAdoptSuggestion, memorySearch, openAttachment, openMemoryFile, previewReconciliation, saveProject, chooseProjectDirectory, repositoryDelete, repositoryUpdate, settingsGet, settingsSave, topicDraftList, topicList, topicSave, topicTaskList, workspaceMigrate, workspaceOpen, workspaceRefresh } from './api';
+import { archiveRetry, archiveStatus, changeMemoryFile, chooseAttachment, chooseWorkspace, memoryGraph, memoryChangeState, memoryRead, memorySave, memoryAdoptSuggestion, memorySearch, openAttachment, openMemoryFile, previewReconciliation, listProjects, saveProject, chooseProjectDirectory, repositoryDelete, repositoryLinkCheckout, repositoryUpdate, settingsGet, settingsSave, topicDraftList, topicList, topicSave, topicTaskList, workspaceMigrate, workspaceOpen, workspaceRefresh } from './api';
 import type { AppSettings, ArchiveStatus, FileChange, MemoryGraph, MemoryInput, MemoryPriority, MemoryRecord, MemoryStateChange, MemorySummary, Repository, SettingsInput, Topic, TopicInput, TopicTask, Workspace } from './types';
 import { PRIORITY_LABELS } from './types';
 import MarkdownView from './components/MarkdownView.vue';
@@ -162,6 +162,10 @@ const totalMemories = computed(() => repositories.value.reduce((sum, repo) => su
 const projects = computed(() => workspace.value?.projects ?? []);
 const projectList = computed(() => projectEntries(workspace.value));
 const activeProject = computed(() => projects.value.find(item => item.id === activeProjectId.value));
+const unlinkedGit = computed(() => !activeProject.value && activeRepository.value?.remote ? activeRepository.value : null);
+const taskProjectOptions = computed(() => projectList.value
+  .filter(entry => entry.remote || projects.value.some(p => p.id === entry.id))
+  .map(entry => ({ value: entry.id, label: entry.name })));
 const combined = computed(() => !!(activeProject.value?.gitId && activeProject.value.folderId && !projectBasis.value));
 const scopeName = computed(() => activeProject.value ? projectName(activeProject.value) : activeRepository.value?.name ?? '所有项目');
 const primaryId = (project: Project) => project.defaultId ?? project.gitId ?? project.folderId;
@@ -856,8 +860,47 @@ function openEntry(event: MouseEvent | KeyboardEvent, entry: Repository) {
 }
 
 function selectProject(id: string | null) {
+  operationError.value = '';
   const project = projects.value.find(p => p.id === id);
   showProjectView(view.value === 'tasks' ? 'tasks' : 'workbench', project ? primaryId(project) : id, project?.id ?? null);
+}
+
+async function refreshTaskProjects() {
+  const current = workspace.value;
+  if (!current || document.hidden || view.value !== 'tasks' || addingRepository.value) return;
+  try {
+    const next = await listProjects();
+    if (workspace.value !== current || view.value !== 'tasks') return;
+    if (JSON.stringify(next) !== JSON.stringify(projects.value)) current.projects = next;
+    if (unlinkedGit.value) {
+      const linked = next.filter(p => p.gitId === unlinkedGit.value?.id);
+      if (linked.length) selectProject(linked.length === 1 ? linked[0].id : null);
+    }
+  } catch (cause) {
+    reportError(cause, 'library');
+  }
+}
+
+async function linkGitForTask() {
+  const repo = unlinkedGit.value;
+  if (!repo) return;
+  operationError.value = '';
+  addingRepository.value = true;
+  try {
+    const path = await chooseProjectDirectory();
+    if (!path) return;
+    const linked = await repositoryLinkCheckout(repo.id, path);
+    workspace.value = await workspaceRefresh();
+    const project = projects.value.find(p => p.gitId === repo.id && p.root === linked.root);
+    if (!project) return;
+    selectProject(project.id);
+    await nextTick();
+    taskPanel.value?.edit();
+  } catch (cause) {
+    reportError(cause);
+  } finally {
+    addingRepository.value = false;
+  }
 }
 
 function switchBasis(basis: string) {
@@ -1061,6 +1104,7 @@ watch(modalOpen, open => {
 
 watch(() => selectedMemory.value?.id, () => { readerTitleScrolled.value = false; });
 watch(view, () => { operationError.value = ''; }, { flush: 'sync' });
+watch(view, page => { if (page === 'tasks') void refreshTaskProjects(); });
 watch(notificationItems, recordVisibleNotifications, { flush: 'post' });
 
 watch(activeRepositoryId, () => {
@@ -1111,7 +1155,10 @@ onMounted(async () => {
     ]);
     await loadAppSettings();
     if (appSettings.value) await updateArchive();
-    archiveTimer = setInterval(updateArchive, 3000);
+    archiveTimer = setInterval(() => {
+      void updateArchive();
+      void refreshTaskProjects();
+    }, 3000);
   } else loading.value = false;
 });
 onBeforeUnmount(() => {
@@ -1244,7 +1291,7 @@ onBeforeUnmount(() => {
         <header class="workbench-topbar glass-surface">
           <div class="workbench-identity">
             <h1>项目任务</h1>
-            <p v-if="activeProject" class="repository-subtitle workbench-scope">
+            <p v-if="activeProject || unlinkedGit" class="repository-subtitle workbench-scope">
               <GitBranch :size="14" /><span>{{ scopeName }}</span>
             </p>
           </div>
@@ -1254,11 +1301,20 @@ onBeforeUnmount(() => {
           </div>
         </header>
         <ProjectTasks v-if="activeProject" :key="workspace?.root + activeProject.id" ref="taskPanel" :project-id="activeProject.id" />
+        <section v-else-if="unlinkedGit" class="launch-view">
+          <span class="welcome-mark"><GitBranch :size="34" /></span>
+          <h1>选择此 Git 仓库的本地目录</h1>
+          <p>{{ unlinkedGit.remote }}</p>
+          <button class="button primary" data-testid="link-git-task" :disabled="addingRepository" @click="linkGitForTask">
+            <FolderOpen :size="16" />关联目录并新建任务
+          </button>
+          <p v-if="operationError" class="inline-error" role="alert">{{ operationError }}</p>
+        </section>
         <section v-else class="launch-view">
           <span class="welcome-mark"><ListChecks :size="34" /></span>
-          <h1>{{ projects.length ? '选择项目查看任务' : '接入项目后即可创建任务' }}</h1>
-          <AppSelect v-if="projects.length" class="task-project-picker" aria-label="选择任务项目" placeholder="选择项目"
-            model-value="" :options="projects.map(p => ({ value: p.id, label: projectName(p) }))" @update:model-value="selectProject" />
+          <h1>{{ taskProjectOptions.length ? '选择项目查看任务' : '接入项目后即可创建任务' }}</h1>
+          <AppSelect v-if="taskProjectOptions.length" class="task-project-picker" aria-label="选择任务项目" placeholder="选择项目"
+            model-value="" :options="taskProjectOptions" @update:model-value="selectProject" />
           <button v-else class="button primary" @click="openProject()"><Plus :size="16" />接入项目</button>
         </section>
       </div>

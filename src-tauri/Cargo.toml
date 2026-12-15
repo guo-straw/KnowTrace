@@ -1,6 +1,6 @@
 [package]
 name = "knowtrace"
-version = "0.3.2"
+version = "0.3.3"
 description = "KnowTrace · 知迹，本地项目记忆工作台"
 authors = ["KnowTrace"]
 edition = "2021"

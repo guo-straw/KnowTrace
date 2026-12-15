@@ -4,13 +4,19 @@
 
 知迹是一款 macOS 和 Windows 桌面应用，帮你找回代码背后的决定。它把 Codex、DeepSeek Harness、MiniMax Code、Gemini CLI 和 Antigravity 对话中的结论与逐字原文依据保存为本地 Markdown，按项目归档整理。换一个会话，编码助手也能通过模型上下文协议（MCP）查到这项决定，以及当时为什么这样做。
 
-## v0.3.2 发布亮点
+## v0.3.3 发布亮点
+
+- **修复 Git 项目无法创建任务的问题。** 旧 Git 仓库只保存了远程地址时，也能从「项目任务」选择「关联目录并新建任务」。只接入 Git 即可使用。
+- **助手自动识别 Git 项目。** AI 从本地仓库或其子目录通过 MCP 首次创建任务时，知迹会匹配已接入的 Git 远程地址并关联本地仓库根目录。仅查询任务不会创建项目。
+- **任务页自动刷新。** AI 创建的项目和任务会出现在已打开的任务页。同一远程地址的多个本地副本仍分别管理任务和进度。
+
+### 项目与任务
 
 - **按目录接入项目。** 一个目录显示一个项目。可按 Git 远程地址、文件夹或两者接入。知迹只读取已有 Git 信息，不会初始化代码仓库。同一远程地址的多个目录共享 Git 记忆，各自保留文件夹记忆、默认归档选择和项目任务。
 - **按项目检索与归档。** 双选时指定新记忆的默认归档仓库。助手仅传工作目录时，MCP 合并检索 Git 与当前项目的文件夹，默认合计返回最多 5 条。可显式限定仓库，续写时保留原记忆归属。
 - **多人协作的项目任务。** 在左侧「项目任务」中新建任务，按需预设阶段、权重和验收要求。助手经 MCP 查询并领取，未预设时由助手划分。每个阶段由一个助手负责，不同阶段可并行。用户在对话中明确要求接手时，新助手直接接手该阶段。
 - **进度与验收。** 阶段按权重拼成一条进度条，颜色对应当前助手。留空的阶段均分剩余权重。点击色块只看当前助手在该阶段的上报，再点一次恢复完整历史，包含交接前的记录。全部完成后默认自动结束，开启验收时由用户确认。
-- **升级使用。** 旧库首次打开时沿用可确定的归属。无本地目录的 Git 仓库仍可查询。到「设置与接入 → 记忆库与仓库」补齐目录或选择默认仓库，并在「MCP 接入」更新助手规则。任务和历史随整库迁移，单独导出记忆或配置不包含任务。
+- **升级使用。** 旧库首次打开时沿用可确定的归属。可在「设置与接入 → 记忆库与仓库」核对默认仓库，在「MCP 接入」更新助手规则。任务和历史随整库迁移，单独导出记忆或配置不包含任务。
 
 ### 既有核心能力
 
@@ -22,17 +28,17 @@
 - **优先级、遗忘与旧记忆整理。** 在详情中切换核心、重要、常规和参考优先级，手动设定的优先级在自动归档后保留；遗忘后暂停向 AI 提供该记忆并随时可恢复。工作台支持全部记忆展示、本地关键词搜索以及「整理旧记忆」预览对比后再应用。
 - **文件快照、记忆包与通知。** 归档明确关联的设计资料时保存本地快照（仅内容变化时新增版本），在星图中显示为菱形节点，支持 ZIP 记忆包导出导入与旧版 JSON 导入；MCP `read_memory` 可按需返回快照本机绝对路径。顶部通知浮层支持「全部已读」并可跳转至对应设置或队列页面。
 
-## 下载 v0.3.2
+## 下载 v0.3.3
 
-升级会沿用原有的记忆库、模型配置、主题配置和归档进度。[查看 v0.3.2 发布说明](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2)
+升级会沿用原有的记忆库、模型配置、主题配置和归档进度。[查看 v0.3.3 发布说明](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.3)
 
 | 平台 | 安装包 |
 | --- | --- |
-| macOS · Apple 芯片（M 系列） | [下载 ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_aarch64.dmg) |
-| macOS · Intel | [下载 x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64.dmg) |
-| Windows · x64 | [下载安装程序](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64-setup.exe) |
+| macOS · Apple 芯片（M 系列） | [下载 ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_aarch64.dmg) |
+| macOS · Intel | [下载 x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64.dmg) |
+| Windows · x64 | [下载安装程序](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64-setup.exe) |
 
-历史版本 [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
+历史版本 [v0.3.2](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2) · [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
 
 macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装程序未签名。
 
@@ -96,6 +102,8 @@ Harness 用量遵循原生会话模型步骤口径：区分普通会话和子代
 2. **连接 MCP 与写入规则**：知迹启动时会自动启动本地 MCP 服务（Streamable HTTP，默认地址 `http://127.0.0.1:37241/mcp`）。在「设置与接入 → MCP 接入」复制连接地址添加到助手配置，并为 Codex、DeepSeek Harness、MiniMax Code 与 Antigravity 写入适用范围的助手规则；写入失败时可复制托管规则区块并点击回读校验，也可按下方示例手动写入项目规则。
 3. **开启自动归档与语义检索（可选）**：在「模型服务」配置聊天 API 或 CLI 以及可选的在线向量服务，再到「MCP 接入」的助手列表勾选归档来源并保存。新归档仅处理启用后开始且成功完成的根轮次。
 4. **查看访问与用量**：在侧栏「记忆访问」按会话查看查询记录；在「归档与用量」查看归档队列、分项调用统计与本机会话用量。
+
+**Git 项目任务**按本地工作目录归属。例如，把同一仓库克隆到 `开发版/` 和 `测试版/`，两边共享 Git 记忆，各自保留任务。在 `开发版/src/` 和 `开发版/docs/` 里工作时，默认看到同一份任务列表。
 
 <details>
 <summary>写入失败或手动配置时可复制的查询规则参考</summary>

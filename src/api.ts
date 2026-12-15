@@ -21,6 +21,10 @@ export function saveProject(input: ProjectInput): Promise<Project> {
   return invoke('project_save', { input });
 }
 
+export function listProjects(): Promise<Project[]> {
+  return invoke('project_list');
+}
+
 export function projectTasks(projectId: string): Promise<ProjectTask[]> {
   return invoke('project_tasks', { projectId });
 }

@@ -20,6 +20,105 @@ async fn ok(client: &Client, name: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
+async fn project_tasks_recognize_legacy_git_by_origin_and_keep_checkouts_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    let mut vault = Vault::open(&root).unwrap();
+    let repo = vault
+        .add_repository(RepositoryInput {
+            name: "app".into(),
+            remote: "https://example.org/org/app.git".into(),
+        })
+        .unwrap();
+    assert!(repo.root.is_none());
+    vault.migrate_projects("git", &[]).unwrap();
+    let dev = dir.path().join("dev");
+    let review = dir.path().join("review");
+    let other = dir.path().join("other");
+    for (path, remote) in [
+        (&dev, "git@example.org:org/app.git"),
+        (&review, "https://example.org/org/app"),
+        (&other, "https://example.org/org/another.git"),
+    ] {
+        fs::create_dir_all(path.join("src")).unwrap();
+        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", remote]] {
+            assert!(Command::new("git")
+                .current_dir(path)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+    }
+    let client = Client::start(&dir.path().join("data"), &root, &dev).await;
+    let create = |cwd: &Path, title: &str| {
+        json!({
+            "cwd":cwd, "agent":"Codex", "title":title, "stages":[{"name":"实现"}]
+        })
+    };
+    let src = dev.join("src");
+    let list = ok(&client, "list_project_tasks", json!({"cwd":src})).await;
+    assert_eq!(list["tasks"], json!([]));
+    assert_eq!(
+        client
+            .call("create_project_task", create(&other, "未接入"))
+            .await["isError"],
+        true
+    );
+    assert_eq!(
+        client.call("create_project_task", create(&src, "")).await["isError"],
+        true
+    );
+    assert!(vault.projects().unwrap().is_empty());
+
+    let first = ok(&client, "create_project_task", create(&src, "开发")).await;
+    let task = &first["task"];
+    let list = ok(&client, "list_project_tasks", json!({"cwd":dev})).await;
+    assert_eq!(list["tasks"][0]["id"], task["id"]);
+    assert_eq!(list["projectId"], task["projectId"]);
+    let claimed = ok(
+        &client,
+        "claim_project_task",
+        json!({
+            "cwd":dev,"taskId":task["id"],"stageId":task["stages"][0]["id"],
+            "agent":"Codex","editToken":first["editToken"]
+        }),
+    )
+    .await;
+    ok(
+        &client,
+        "report_stage_progress",
+        json!({
+            "cwd":src,"taskId":task["id"],"stageId":task["stages"][0]["id"],
+            "claimReceipt":claimed["claimReceipt"],"progress":60,"message":"已完成接口"
+        }),
+    )
+    .await;
+
+    let list = ok(&client, "list_project_tasks", json!({"cwd":review})).await;
+    assert_eq!(list["tasks"], json!([]));
+    assert_eq!(vault.projects().unwrap().len(), 1);
+    let second = ok(&client, "create_project_task", create(&review, "评审")).await;
+    assert_ne!(second["task"]["projectId"], task["projectId"]);
+    let cross = json!({"cwd":review,"taskId":task["id"]});
+    assert_eq!(
+        client.call("get_project_task", cross).await["isError"],
+        true
+    );
+    let reopened = Vault::open(&root).unwrap();
+    let projects = reopened.projects().unwrap();
+    assert_eq!(projects.len(), 2);
+    assert!(projects.iter().all(|p| p.git_id.as_ref() == Some(&repo.id)
+        && p.folder_id.is_none()
+        && p.default_id == p.git_id));
+    let tasks = reopened
+        .project_tasks(task["projectId"].as_str().unwrap(), true)
+        .unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].progress, 60.);
+}
+
+#[tokio::test]
 async fn project_tasks_inherit_edits_and_preserve_parallel_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");

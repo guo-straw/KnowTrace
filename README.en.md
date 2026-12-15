@@ -4,13 +4,19 @@
 
 KnowTrace is a desktop app for macOS and Windows that helps you find the decisions behind your code. It saves conclusions and verbatim source quotes from Codex, DeepSeek Harness, MiniMax Code, Gemini CLI, or Antigravity conversations as local Markdown files, organized by project. In a new session, your coding assistant can use the Model Context Protocol (MCP) to look up both the decision and why it was made.
 
-## What's New in v0.3.2
+## What's New in v0.3.3
+
+- **Create tasks in Git-only projects.** If an older Git repository has a saved remote but no local directory, open Project Tasks, select the repository and choose **Link directory and create task**.
+- **Automatic Git detection for assistants.** When an assistant creates the first task through MCP from a checkout or one of its subdirectories, KnowTrace matches the Git remote to a registered repository and links the checkout root. Listing tasks leaves the project list unchanged.
+- **Live updates in Project Tasks.** New projects and tasks created through MCP appear automatically. Separate checkouts of the same remote keep their own tasks and progress.
+
+### Projects and tasks
 
 - **One project per directory.** Connect by Git remote, folder or both. KnowTrace reads existing Git metadata without initializing a repository. Checkouts sharing a remote share Git memories while keeping their own folder memories, write defaults and tasks.
 - **Project search and archiving.** Choose a default destination for new memories when connecting both sources. With only a working directory, MCP searches Git and the project's folder together and returns up to five summaries by default. You can restrict a search to one repository. Updates stay in their original repository.
 - **Project tasks.** Open Project Tasks in the sidebar to create work and optionally define stages, weights and review requirements. Assistants query and claim work through MCP and plan tasks that lack stages. One assistant owns each stage. Different stages can run in parallel. A new assistant takes over a stage directly at the user's explicit request.
 - **Progress and review.** The continuous bar shows weighted segments in each assistant's color. Unspecified stages share the remaining weight equally. Select a segment to see reports from its current assistant for that stage. Select it again to see the full history, including earlier handoffs. Tasks finish automatically unless you enable review.
-- **Upgrading.** KnowTrace retains known destinations. Git repositories without a checkout remain searchable. Link the directory or select a default under Memory Library & Repositories, then update your assistant rules under MCP Connection. Tasks and history move with the entire library. They are excluded from standalone memory and configuration exports.
+- **Upgrading.** KnowTrace retains known destinations. Review the default repository under Memory Library & Repositories and update your assistant rules under MCP Connection. Tasks and history move with the entire library. They are excluded from standalone memory and configuration exports.
 
 ### Core capabilities
 
@@ -22,17 +28,17 @@ KnowTrace is a desktop app for macOS and Windows that helps you find the decisio
 - **Memory priority, forget/restore, and reconciliation.** Set priorities to Core, Important, Normal, or Reference (manual priorities survive automatic archiving), and pause or restore AI retrieval per memory at any time. The workbench shows all memories with local keyword search and **Reconcile Old Memories** to preview superseding candidates with source quotes before applying.
 - **File snapshots, memory packages, and notifications.** Referenced design files are snapshotted locally when content changes, shown as diamonds in the star map, and bundled in ZIP exports alongside legacy JSON import support; MCP `read_memory` returns local snapshot paths on demand. Top-bar notifications support **Mark all read** and jump straight to the relevant settings or queue view.
 
-## Download v0.3.2
+## Download v0.3.3
 
-Upgrading preserves your existing memory library, model settings, theme and appearance settings, and archive progress. [View v0.3.2 release notes](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2)
+Upgrading preserves your existing memory library, model settings, theme and appearance settings, and archive progress. [View v0.3.3 release notes](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.3)
 
 | Platform | Installer |
 | --- | --- |
-| macOS · Apple silicon (M series) | [Download the ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_aarch64.dmg) |
-| macOS · Intel | [Download the x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64.dmg) |
-| Windows · x64 | [Download the installer](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64-setup.exe) |
+| macOS · Apple silicon (M series) | [Download the ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_aarch64.dmg) |
+| macOS · Intel | [Download the x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64.dmg) |
+| Windows · x64 | [Download the installer](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64-setup.exe) |
 
-Previous releases: [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
+Previous releases [v0.3.2](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2) · [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
 
 The macOS builds use ad hoc signing and have not been notarized by Apple. The Windows installer is unsigned.
 
@@ -86,6 +92,8 @@ Reference costs use bundled [OpenAI API prices](https://developers.openai.com/ap
 2. **Connect MCP and install rules**: KnowTrace starts its local MCP server automatically on launch (Streamable HTTP, default `http://127.0.0.1:37241/mcp`). Copy the address from **Settings & Connections → MCP Connection** into your assistant’s MCP config and install user- or project-scope rules in one click for Codex and DeepSeek Harness; if installation fails, copy the managed rule block and run readback verification, or copy the fallback snippet below into your project rules.
 3. **Enable automatic archiving and semantic search (optional)**: Configure a chat service (including built-in MiniMax or a standalone CLI chat backend) and an optional online embedding service under **Model Services**, then select assistant sources under **MCP Connection** and save. Only new root turns that start and finish successfully after activation are archived, with no backfill of historical or subagent turns.
 4. **Inspect access and usage**: Use **Memory Access** to review per-session MCP lookups, and **Archives & Usage** to monitor archive queues, itemized call counts, and local session usage.
+
+**Git project tasks** belong to the local project directory. For example, if you clone a repository into `development/` and `testing/`, both checkouts share Git memories and each has its own tasks. Working in `development/src/` or `development/docs/` shows the same task list by default.
 
 <details>
 <summary>Query rule reference for manual setup or fallback copy</summary>
