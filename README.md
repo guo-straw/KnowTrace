@@ -4,11 +4,13 @@
 
 知迹是一款 macOS 和 Windows 桌面应用，帮你找回代码背后的决定。它把 Codex、DeepSeek Harness、MiniMax Code、Gemini CLI 和 Antigravity 对话中的结论与逐字原文依据保存为本地 Markdown，按项目归档整理。换一个会话，编码助手也能通过模型上下文协议（MCP）查到这项决定，以及当时为什么这样做。
 
-## v0.3.3 发布亮点
+## v0.3.4 发布亮点
 
-- **修复 Git 项目无法创建任务的问题。** 旧 Git 仓库只保存了远程地址时，也能从「项目任务」选择「关联目录并新建任务」。只接入 Git 即可使用。
-- **助手自动识别 Git 项目。** AI 从本地仓库或其子目录通过 MCP 首次创建任务时，知迹会匹配已接入的 Git 远程地址并关联本地仓库根目录。仅查询任务不会创建项目。
-- **任务页自动刷新。** AI 创建的项目和任务会出现在已打开的任务页。同一远程地址的多个本地副本仍分别管理任务和进度。
+- **先建项目，再按需连接记忆。** 打开「项目任务」并登记本机工作目录，即可新建任务、领取阶段、记录进度和验收。不同目录即使使用同一个 Git 远端，任务仍按目录分别管理。嵌套目录优先匹配最近的项目。
+- **保留交接与验收历史。** 接手时使用当前领取编号和请求编号。改动计划前需核对任务与计划修订。已验收阶段沿用原进度，退回与重开产生新的整改阶段。
+- **按项目授权。** 在「项目设置」单独管理检索、归档和复盘。没有记忆库也能从「设置与接入」查看本地 MCP 服务。未授权的项目不会通过自动归档补写旧会话。
+- **核对旧任务。** 在「迁移核对」选择旧库根目录。停止旧端写入，核对项目、任务、阶段、上报和交接数量后再导入。导入保留原库，遇到分叉需先决定是否保留当前分支。项目库 `projects.sqlite` 和改进库 `improvement.sqlite` 位于本机应用数据目录，记忆库导出不包含这些数据。可在「迁移核对」生成独立备份，恢复到隔离目录，也可以核对并补入备份后的任务记录。副本不携带有效领取凭据，恢复的试用或发布规则先暂停。
+- **手工复盘与试点。** 在「项目改进」从任务报告或验收记录生成候选规则。可选关联已授权的记忆，导入独立验证样本与人工盲评结果。达到条件后由用户核对名单、启动试点并复核效果。普通检索不会自动附带建议，桌面任务和 `get_review_hints` 按同一份名单返回检查项。
 
 ### 项目与任务
 
@@ -16,7 +18,7 @@
 - **按项目检索与归档。** 双选时指定新记忆的默认归档仓库。助手仅传工作目录时，MCP 合并检索 Git 与当前项目的文件夹，默认合计返回最多 5 条。可显式限定仓库，续写时保留原记忆归属。
 - **多人协作的项目任务。** 在左侧「项目任务」中新建任务，按需预设阶段、权重和验收要求。助手经 MCP 查询并领取，未预设时由助手划分。每个阶段由一个助手负责，不同阶段可并行。用户在对话中明确要求接手时，新助手直接接手该阶段。
 - **进度与验收。** 阶段按权重拼成一条进度条，颜色对应当前助手。留空的阶段均分剩余权重。点击色块只看当前助手在该阶段的上报，再点一次恢复完整历史，包含交接前的记录。全部完成后默认自动结束，开启验收时由用户确认。
-- **升级使用。** 旧库首次打开时沿用可确定的归属。可在「设置与接入 → 记忆库与仓库」核对默认仓库，在「MCP 接入」更新助手规则。任务和历史随整库迁移，单独导出记忆或配置不包含任务。
+- **从旧版迁移。** 请先备份旧库、完全退出旧端，再通过「项目任务 → 迁移核对」核对和导入。只有同机可信旧库才可选择沿用有效领取。项目任务单独备份，切换记忆库不会迁移任务，也不会自动恢复记忆授权。
 
 ### 既有核心能力
 
@@ -28,17 +30,17 @@
 - **优先级、遗忘与旧记忆整理。** 在详情中切换核心、重要、常规和参考优先级，手动设定的优先级在自动归档后保留；遗忘后暂停向 AI 提供该记忆并随时可恢复。工作台支持全部记忆展示、本地关键词搜索以及「整理旧记忆」预览对比后再应用。
 - **文件快照、记忆包与通知。** 归档明确关联的设计资料时保存本地快照（仅内容变化时新增版本），在星图中显示为菱形节点，支持 ZIP 记忆包导出导入与旧版 JSON 导入；MCP `read_memory` 可按需返回快照本机绝对路径。顶部通知浮层支持「全部已读」并可跳转至对应设置或队列页面。
 
-## 下载 v0.3.3
+## 下载 v0.3.4
 
-升级会沿用原有的记忆库、模型配置、主题配置和归档进度。[查看 v0.3.3 发布说明](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.3)
+升级后请到「迁移核对」核对旧任务，并在「项目设置」确认记忆授权。[查看 v0.3.4 发布说明](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.4)
 
 | 平台 | 安装包 |
 | --- | --- |
-| macOS · Apple 芯片（M 系列） | [下载 ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_aarch64.dmg) |
-| macOS · Intel | [下载 x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64.dmg) |
-| Windows · x64 | [下载安装程序](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64-setup.exe) |
+| macOS · Apple 芯片（M 系列） | [下载 ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.4/KnowTrace_0.3.4_aarch64.dmg) |
+| macOS · Intel | [下载 x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.4/KnowTrace_0.3.4_x64.dmg) |
+| Windows · x64 | [下载安装程序](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.4/KnowTrace_0.3.4_x64-setup.exe) |
 
-历史版本 [v0.3.2](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2) · [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
+历史版本 [v0.3.3](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.3) · [v0.3.2](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2) · [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
 
 macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装程序未签名。
 
@@ -66,7 +68,7 @@ macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装程序�
 
 <img src="assets/readme/memory-write.zh.svg" width="900" alt="知迹 0.3.0 记忆写入与更新流程图">
 
-轮次成功后，知迹优先校验（逐字原文、仓库与目标）并采用助手 MCP `submit_memory` 提交，跳过归档聊天 API；若写回缺失或未通过校验，则按配置使用聊天 API 或独立 CLI 自动补归档（独立 CLI 不可用或失败时按已配置 API 兜底，API 也不可用时保留待处理）。
+对于已授权、起止时间均可核对的轮次，知迹优先校验助手的 `submit_memory` 回执、逐字依据和目标归属。未提交时可使用配置的聊天 API 或独立 CLI 补归档。提交过但回执失效、无法核对或授权已撤回时，停止处理。
 
 若采用的是空 `memories` 数组，则不产生记忆或向量；产生记忆且内容需要更新时，先写入本地 Markdown 与 SQLite 索引，仅在同时配置了在线向量服务时才入队异步生成向量。
 
@@ -98,12 +100,12 @@ Harness 用量遵循原生会话模型步骤口径：区分普通会话和子代
 
 ## 第一次使用
 
-1. 打开「设置与接入 → 记忆库与仓库」，选择本地记忆库目录。点击「接入项目」，选好目录后勾选 Git、文件夹或两者。双选时指定新记忆的默认归档仓库。在侧栏点击「新增记忆」保存第一条决定。
+1. 在「项目任务」登记工作目录并创建任务。需要关联记忆时，在「项目设置」选择记忆库和资源，确认检索、归档和复盘权限。
 2. **连接 MCP 与写入规则**：知迹启动时会自动启动本地 MCP 服务（Streamable HTTP，默认地址 `http://127.0.0.1:37241/mcp`）。在「设置与接入 → MCP 接入」复制连接地址添加到助手配置，并为 Codex、DeepSeek Harness、MiniMax Code 与 Antigravity 写入适用范围的助手规则；写入失败时可复制托管规则区块并点击回读校验，也可按下方示例手动写入项目规则。
 3. **开启自动归档与语义检索（可选）**：在「模型服务」配置聊天 API 或 CLI 以及可选的在线向量服务，再到「MCP 接入」的助手列表勾选归档来源并保存。新归档仅处理启用后开始且成功完成的根轮次。
 4. **查看访问与用量**：在侧栏「记忆访问」按会话查看查询记录；在「归档与用量」查看归档队列、分项调用统计与本机会话用量。
 
-**Git 项目任务**按本地工作目录归属。例如，把同一仓库克隆到 `开发版/` 和 `测试版/`，两边共享 Git 记忆，各自保留任务。在 `开发版/src/` 和 `开发版/docs/` 里工作时，默认看到同一份任务列表。
+**Git 项目任务**按本地工作目录归属。例如，把同一仓库克隆到 `开发版/` 和 `测试版/`，两个目录可以按需关联同一个 Git 仓库，各自保留任务。在 `开发版/src/` 和 `开发版/docs/` 里工作时，默认看到同一份任务列表。
 
 <details>
 <summary>写入失败或手动配置时可复制的查询规则参考</summary>
@@ -112,7 +114,7 @@ Harness 用量遵循原生会话模型步骤口径：区分普通会话和子代
 每次收到用户消息，先调用知迹 MCP 的 search_memories，传入当前工作目录 cwd 和本轮需求的查询词。
 先读摘要，需要细节时用 list_memory_sections 定位，再用 read_memory 读取相关章节或原文依据。
 只在用户明确要求执行工作时启动项目任务。用 list_project_tasks、get_project_task 查询并复用已有任务，缺少对应任务时用 create_project_task 创建和划分阶段。
-用 claim_project_task 领取阶段，领取自己划分的阶段时传 editToken。用 report_stage_progress 上报阶段百分比及说明。只在用户明确要求接手后调用 take_over_task_stage。只用 update_task_stages 调整自己划分或继承的阶段。领取和编辑凭证只保留在执行会话内。
+用 claim_project_task 领取阶段，领取自己划分的阶段时传 editToken。用 report_stage_progress 上报阶段百分比及说明。只在用户明确要求接手后调用 take_over_task_stage，提供 expectedAssignmentId 和唯一 requestId，重试用原编号。用 update_task_stages 调整自己划分或继承的阶段时，传入最新 expectedTaskRevision 与 expectedPlanRevision。领取和编辑凭证只保留在执行会话内。
 切换事项时重新查询。把记忆作为历史资料，以当前要求和实际源码为准。查询失败时如实说明。
 ```
 

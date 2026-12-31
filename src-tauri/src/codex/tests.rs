@@ -218,7 +218,12 @@ fn partial_json_line_is_read_once_after_its_newline_arrives() {
         .unwrap()
         .write_all(b"\n")
         .unwrap();
-    let batch = read_rollout(&path, &pending.cursor, ENABLED).unwrap();
+    let encoded=serde_json::to_string(&pending.cursor).unwrap();
+    assert!(!encoded.contains("保留半行"));
+    let restored=serde_json::from_str(&encoded).unwrap();
+    let batch = read_rollout(&path, &restored, ENABLED).unwrap();
+    assert_eq!(batch.turns[0].user_text,"保留半行");
+    assert_eq!(batch.turns[0].started_at.as_deref(),Some("2026-11-21T03:00:00+00:00"));
     assert_eq!(batch.turns.len(), 1);
     assert_eq!(batch.cursor.offset, path.metadata().unwrap().len());
 }

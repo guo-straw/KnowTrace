@@ -10,11 +10,12 @@ use std::{
     time::Duration,
 };
 
-// MCP has a separate Vault connection. Keep resolving the active root and committing a task together.
+// Keep the active library stable across MCP reads and workspace transitions.
 pub(crate) static PROJECT_TRANSITION: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String> {
     let _tasks = PROJECT_TRANSITION.write().map_err(|e| e.to_string())?;
+    let reopening=path.is_none()&&state.settings_path.is_file();
     let root = match path {
         Some(path) => PathBuf::from(path),
         None => match fs::read_to_string(&state.settings_path) {
@@ -24,12 +25,14 @@ pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String>
                     .root
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                state.default_root.clone()
+                return Err("尚未选择记忆库".into())
             }
             Err(error) => return Err(format!("无法读取记忆库配置：{error}")),
         },
     };
+    if reopening && !root.join(".aimemory/index.sqlite").is_file(){return Err("记忆库不可访问，请重新连接原目录".into())}
     let mut vault = Vault::open(&root)?;
+    vault.project_directory=Some(state.data_directory.clone());
     let pipeline = Pipeline::open(&vault.root)?;
     if state
         .recovered_roots
@@ -53,6 +56,7 @@ pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String>
     )?;
     let search = Arc::new(SearchEngine::open(&vault.root)?);
     let workspace = vault.workspace()?;
+    if let Err(e)=crate::projects::migration::discover(&state.data_directory,&vault.root){eprintln!("旧任务核对：{e}");}
     let saved = SavedWorkspace {
         root: vault.root.clone(),
     };
@@ -61,6 +65,9 @@ pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String>
         &serde_json::to_vec_pretty(&saved).map_err(|error| error.to_string())?,
     )?;
     let mut current = state.vault.lock().map_err(|error| error.to_string())?;
+    if current.as_ref().is_some_and(|v|v.root!=vault.root)||pipeline.meta("active_since")?.is_none(){
+        pipeline.set_meta("active_since",&chrono::Utc::now().to_rfc3339())?;
+    }
     let mut current_pipeline = state.pipeline.lock().map_err(|error| error.to_string())?;
     *current = Some(vault);
     *current_pipeline = Some(pipeline);
@@ -95,7 +102,8 @@ pub fn migrate(state: &AppState, destination: &Path) -> Result<Workspace, String
 
     copy_workspace(&source.root, &destination)?;
     let prepared = (|| {
-        let vault = Vault::open(&destination)?;
+        let mut vault = Vault::open(&destination)?;
+        vault.project_directory=source.project_directory.clone();
         let pipeline = Pipeline::open(&destination)?;
         let search = Arc::new(SearchEngine::open(&destination)?);
         let workspace = vault.workspace()?;

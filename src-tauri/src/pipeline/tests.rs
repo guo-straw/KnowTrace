@@ -369,6 +369,7 @@ fn fixture() -> tempfile::TempDir {
 
 fn turn(id: &str) -> CodexTurn {
     CodexTurn {
+        started_at: None,
         source_id: format!("session:{id}"),
         session_id: "session".into(),
         turn_id: id.into(),
@@ -995,4 +996,94 @@ fn extraction_complete_from_preserves_assistant_source_and_unknown_usage_flag() 
         .unwrap();
     assert_eq!(turn_status.archive_source.as_deref(), Some("cli"));
     assert!(turn_status.usage_incomplete);
+}
+
+#[test]
+fn managed_archive_rejects_old_intervals_and_missing_receipts_before_dispatch(){
+ use crate::{projects::ProjectStore,storage::{Permission,ProjectInput}};
+ let tmp=tempfile::tempdir().unwrap();
+ let root=tmp.path().join("vault");
+ let mut vault=Vault::open(&root).unwrap();
+ vault.project_directory=Some(tmp.path().to_owned());
+ let mut pipeline=Pipeline::open(&root).unwrap();
+ pipeline.set_meta("active_since",&chrono::Utc::now().to_rfc3339()).unwrap();
+ let p=ProjectStore::open(tmp.path()).unwrap().register(tmp.path().to_str().unwrap()).unwrap();
+ let project=vault.save_project(ProjectInput{root:p.root.clone(),git:false,folder:true,default_basis:"folder".into()}).unwrap();
+ let permission=Permission{target:project.folder_id.unwrap(),can_read:true,can_archive:true,can_review:false,generation:0,start:None};
+ vault.set_permissions(&p.id,&p.root,vec![permission.clone()],false).unwrap();
+ let mut t=turn("secret");
+ t.cwd=p.root.clone();
+ t.completed_at=chrono::Utc::now().to_rfc3339();
+ assert!(vault.archive_project(&t,&pipeline).unwrap().is_none());
+ let at=vault.permissions(&p.id,&p.root).unwrap()[0].start.clone().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+ t.started_at=Some((at-chrono::Duration::nanoseconds(1)).to_rfc3339());
+ assert!(vault.archive_project(&t,&pipeline).unwrap().is_none());
+ t.started_at=Some(at.to_rfc3339());
+ let project=vault.archive_project(&t,&pipeline).unwrap().unwrap();
+ vault.route_project_turn(&project,&mut t);
+ assert!(vault.still_allowed(&t,&pipeline).unwrap());
+ let receipt=pipeline.submit_memory(&p.root,&extraction().memories).unwrap();
+ let body:String=pipeline.db.query_row("SELECT memories FROM archive_submissions WHERE receipt=?1",[&receipt],|r|r.get(0)).unwrap();
+ assert_eq!(body,"null");
+ SUBMISSIONS.lock().unwrap().remove(&receipt);
+ t.submission_receipt=Some(receipt);
+ pipeline.ingest_external(&[t.clone()],None).unwrap();
+ assert_eq!(pipeline.db.query_row("SELECT count(*) FROM turns",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+ t.submission_receipt=Some(pipeline.submit_memory(&p.root,&[]).unwrap());
+ pipeline.ingest_external(&[t.clone()],None).unwrap();
+ assert_eq!(pipeline.db.query_row("SELECT count(*) FROM archive_submission_adoptions",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+ vault.set_permissions(&p.id,&p.root,vec![permission.clone()],true).unwrap();
+ assert!(!vault.still_allowed(&t,&pipeline).unwrap());
+ assert!(!pipeline.materialize(&mut vault).unwrap());
+ assert_eq!(pipeline.db.query_row("SELECT status FROM turns",[],|r|r.get::<_,String>(0)).unwrap(),"skipped");
+}
+
+#[test]
+fn revoking_second_target_before_first_write_or_after_one_saved_never_requeues(){
+ use crate::{projects::ProjectStore,storage::{Permission,ProjectInput}};
+ for partial in [false,true]{
+   let tmp=tempfile::tempdir().unwrap();
+   let root=tmp.path().join("vault");
+   let work=tmp.path().join("work");
+   std::fs::create_dir(&work).unwrap();
+   for args in [vec!["init","-q"],vec!["remote","add","origin","https://example.org/work.git"]]{
+      assert!(crate::git::command().current_dir(&work).args(args).status().unwrap().success());
+   }
+   let mut vault=Vault::open(&root).unwrap();
+   vault.project_directory=Some(tmp.path().to_owned());
+   let mut pipeline=Pipeline::open(&root).unwrap();
+   pipeline.set_meta("active_since",&chrono::Utc::now().to_rfc3339()).unwrap();
+   let p=ProjectStore::open(tmp.path()).unwrap().register(work.to_str().unwrap()).unwrap();
+   let b=vault.save_project(ProjectInput{root:p.root.clone(),git:true,folder:true,default_basis:"folder".into()}).unwrap();
+   let mut permissions=b.repositories().map(|target|Permission{target:target.clone(),can_read:true,can_archive:true,can_review:false,generation:0,start:None}).collect::<Vec<_>>();
+   vault.set_permissions(&p.id,&p.root,permissions.clone(),false).unwrap();
+   let mut t=turn("dual");
+   t.cwd=p.root.clone();
+   t.started_at=Some(chrono::Utc::now().to_rfc3339());
+   t.completed_at=chrono::Utc::now().to_rfc3339();
+   vault.route_project_turn(&b,&mut t);
+   assert_eq!(t.repositories().len(),2);
+   let mut ex=extraction();
+   ex.memories[0].repository_id=b.folder_id.clone();
+   ex.memories[1].repository_id=b.git_id.clone();
+   ex.memories[0].related_indices=vec![1];
+   ingest(&mut pipeline,&t);
+   pipeline.extraction_complete(&t.source_id,&ex).unwrap();
+   if partial{
+      let mut first=extraction();
+      first.memories.truncate(1);
+      first.memories[0].repository_id=b.folder_id.clone();
+      assert_eq!(pipeline.write_memories(&mut vault,&t,&first).unwrap(),1);
+   }
+   permissions.iter_mut().find(|i|Some(&i.target)==b.git_id.as_ref()).unwrap().can_archive=false;
+   vault.set_permissions(&p.id,&p.root,permissions,false).unwrap();
+   drop(pipeline);
+   let pipeline=Pipeline::open(&root).unwrap();
+   assert!(!pipeline.materialize(&mut vault).unwrap());
+   assert!(!pipeline.materialize(&mut vault).unwrap());
+   assert_eq!(vault.search(b.folder_id.as_deref(),"").unwrap().len(),usize::from(partial));
+   assert!(vault.search(b.git_id.as_deref(),"").unwrap().is_empty());
+   let (state,count):(String,i64)=pipeline.db.query_row("SELECT status,memory_count FROM turns",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+   assert_eq!((state,count),("skipped".into(),i64::from(partial)));
+ }
 }

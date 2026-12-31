@@ -54,6 +54,7 @@ async fn real_chat_connection() {
 async fn real_chat_extraction() {
     let service = credentials();
     let turn = CodexTurn {
+        started_at: None,
         source_id: "acceptance:chat-400".into(),
         session_id: "acceptance".into(),
         turn_id: "chat-400".into(),

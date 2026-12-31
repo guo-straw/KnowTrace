@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Non-empty submissions are provisional until both timestamps and the active binding are known.
+static SUBMISSIONS:std::sync::LazyLock<std::sync::Mutex<BTreeMap<String,(std::time::Instant,String)>>>=std::sync::LazyLock::new(Default::default);
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveTurn {
@@ -275,8 +278,15 @@ impl Pipeline {
 
     pub fn submit_memory(&self, cwd: &str, memories: &[ExtractedMemory]) -> Result<String, String> {
         let receipt = uuid::Uuid::new_v4().to_string();
+        let mut body=serde_json::to_string(memories).map_err(|e|e.to_string())?;
+        if !memories.is_empty(){
+            let mut pending=SUBMISSIONS.lock().map_err(|e|e.to_string())?;
+            pending.retain(|_,(t,_)|t.elapsed().as_secs()<86400);
+            pending.insert(receipt.clone(),(std::time::Instant::now(),body));
+            body="null".into();
+        }
         self.db.execute("INSERT INTO archive_submissions VALUES(?1,?2,?3,?4)",
-            params![receipt, cwd, serde_json::to_string(memories).map_err(|e| e.to_string())?, chrono::Utc::now().to_rfc3339()])
+            params![receipt, cwd, body, chrono::Utc::now().to_rfc3339()])
             .map_err(|e| e.to_string())?;
         Ok(receipt)
     }
@@ -292,6 +302,11 @@ impl Pipeline {
             (Ok(submitted), Ok(actual)) if submitted == actual => {},
             _ => return Ok(None),
         }
+        let json=if json=="null"{
+            let pending=SUBMISSIONS.lock().map_err(|e|e.to_string())?;
+            let Some((_,body))=pending.get(receipt) else{return Ok(None)};
+            body.clone()
+        }else{json};
         let mut memories: Vec<ExtractedMemory> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         let targets = memories.iter().filter_map(|memory| memory.target_id.as_deref()).collect();
         let topics = self.archive_topics_with_targets(turn, &targets)?;
@@ -363,9 +378,11 @@ impl Pipeline {
         turns: &[CodexTurn],
         originals: Option<&[CodexTurn]>,
     ) -> Result<(), String> {
+        let managed=self.meta("active_since")?.is_some();
         let submissions = turns.iter().map(|turn| self.submitted_extraction(turn)).collect::<Result<Vec<_>, _>>()?;
         let transaction = self.db.transaction().map_err(|e| e.to_string())?;
-        for (index, (turn, submission)) in turns.iter().zip(submissions).enumerate() {
+        for (turn,submission) in turns.iter().zip(submissions) {
+            if managed && turn.submission_receipt.is_some() && submission.is_none(){continue}
             let (status, error) = if turn.repositories().is_empty() && originals.is_some() {
                 ("unassigned", Some(format!("未匹配项目文件夹：{}，请在设置中添加项目根目录", turn.cwd)))
             } else if turn.repositories().is_empty() {
@@ -377,7 +394,7 @@ impl Pipeline {
             let extraction = submission.map(|value| serde_json::to_string(&value)).transpose().map_err(|e| e.to_string())?;
             let inserted = transaction.execute("INSERT OR IGNORE INTO turns(source_id,repository,session_id,turn_id,completed_at,status,turn_json,error,extraction) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![turn.source_id,turn.repository_name,turn.session_id,turn.turn_id,turn.completed_at,status,serde_json::to_string(turn).map_err(|e| e.to_string())?,error,extraction]).map_err(|e| e.to_string())?;
             if inserted == 1 && status == "unassigned" {
-                transaction.execute("INSERT INTO unassigned_turns VALUES(?1,?2)", params![turn.source_id,serde_json::to_string(&originals.unwrap()[index]).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+                transaction.execute("INSERT INTO unassigned_turns VALUES(?1,?2)", params![turn.source_id,serde_json::to_string(originals.unwrap().iter().find(|item|item.source_id==turn.source_id).ok_or("缺少轮次来源")?).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
             }
             if inserted == 1 && !has_submission && status == "pending" {
                 let reason = if turn.submission_receipt.is_some() { "invalid_submission" } else { "missing_submission" };
@@ -396,7 +413,12 @@ impl Pipeline {
         if let Some((table, path, cursor)) = cursor {
             transaction.execute(&format!("INSERT INTO {table} VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET value=excluded.value"), params![path.display().to_string(),serde_json::to_string(cursor).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
         }
-        transaction.commit().map_err(|e| e.to_string())
+        transaction.commit().map_err(|e|e.to_string())?;
+        if managed{
+           let mut pending=SUBMISSIONS.lock().map_err(|e|e.to_string())?;
+           for id in turns.iter().filter_map(|t|t.submission_receipt.as_ref()){pending.remove(id);}
+        }
+        Ok(())
     }
 
     pub fn next_turn(&self) -> Result<Option<CodexTurn>, String> {
@@ -631,6 +653,12 @@ impl Pipeline {
         Ok(())
     }
 
+    pub(crate) fn check_archive(&self,vault:&Vault,turn:&CodexTurn)->Result<bool,String>{
+       if vault.still_allowed(turn,self)?{return Ok(true)}
+       let written:i64=self.db.query_row("SELECT count(*) FROM archive_memories WHERE source_id=?1",[&turn.source_id],|r|r.get(0)).map_err(|e|e.to_string())?;
+       self.db.execute("UPDATE turns SET status='skipped',memory_count=?2,turn_json='{}',extraction=NULL,error=?3 WHERE source_id=?1",params![turn.source_id,written,if written>0{"授权已变化，保留已写入的部分"}else{"归档授权已失效"}]).map_err(|e|e.to_string())?;
+       Ok(false)
+    }
     pub fn materialize(&self, vault: &mut Vault) -> Result<bool, String> {
         let mut statement = self.db.prepare("SELECT turn_json,extraction FROM turns WHERE extraction IS NOT NULL AND status='pending' ORDER BY completed_at").map_err(|e| e.to_string())?;
         let records = statement
@@ -641,6 +669,7 @@ impl Pipeline {
         let mut changed = false;
         for (turn, extraction) in records {
             let turn: CodexTurn = serde_json::from_str(&turn).map_err(|e| e.to_string())?;
+            if !self.check_archive(vault,&turn)?{continue}
             let extraction: ChatExtraction =
                 serde_json::from_str(&extraction).map_err(|e| e.to_string())?;
             changed |= !extraction.memories.is_empty();
@@ -649,6 +678,7 @@ impl Pipeline {
                 Ok(count) => {
                     self.db.execute("UPDATE turns SET status='saved',memory_count=?2,error=NULL WHERE source_id=?1", params![turn.source_id,count as i64]).map_err(|e| e.to_string())?;
                 }
+                Err(error) if error=="archive_revoked"=>continue,
                 Err(error) => self.turn_failed(&turn.source_id, &error)?,
             }
         }
@@ -727,6 +757,7 @@ impl Pipeline {
             if excluded.contains(&ids[index]) {
                 continue;
             }
+            if !self.check_archive(vault,turn)?{return Err("archive_revoked".into())}
             let repository = if repository.remote.is_empty() {
                 vault.ensure_folder_repository(&repository.id, &repository.root)?
             } else {
@@ -756,7 +787,7 @@ impl Pipeline {
             memory.related_ids.retain(|related| {
                 related != id
                     && !excluded.contains(related)
-                    && (existing.contains(related) || ids.contains(related))
+                    && (existing.contains(related) || (vault.project_directory.is_none() && ids.contains(related)))
             });
             memory.related_ids.sort();
             memory.related_ids.dedup();

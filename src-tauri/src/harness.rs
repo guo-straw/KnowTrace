@@ -370,6 +370,7 @@ pub fn read_turns(path: &Path, cursor: &Cursor, enabled_at: &str) -> Result<Batc
 }
 
 struct PendingTurn {
+    started_at: Option<String>,
     id: u64,
     cwd: String,
     user_messages: Vec<String>,
@@ -416,6 +417,7 @@ fn archive_turns(path: &Path, log: &SessionLog, enabled_at: DateTime<Utc>) -> (V
                     .as_u64()
                     .filter(|_| event_time(value).is_some_and(|time| time >= enabled_at))
                     .map(|id| PendingTurn {
+                        started_at:event_time(value).map(|t|t.to_rfc3339()),
                         id,
                         cwd: cwd.clone(),
                         user_messages: Vec::new(),
@@ -583,10 +585,11 @@ fn finish_turn(
                 .to_string()
         });
     CodexTurn {
+        started_at:pending.started_at.clone(),
         source_id: format!("harness:{session}:{}", pending.id),
         session_id: format!("harness:{session}"),
         turn_id: pending.id.to_string(),
-        completed_at: completed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        completed_at: completed.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
         cwd: pending.cwd.clone(),
         repository_remote: remote,
         repository_name,

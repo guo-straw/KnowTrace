@@ -31,6 +31,8 @@ impl CodexSurface {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexTurn {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub started_at:Option<String>,
     pub source_id: String,
     pub session_id: String,
     pub turn_id: String,
@@ -96,7 +98,10 @@ impl CodexTurn {
 pub struct RolloutCursor {
     pub offset: u64,
     session: Option<SessionIdentity>,
+    #[serde(default,skip_serializing)]
     active: Option<PendingTurn>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    resume: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -114,6 +119,7 @@ struct SessionIdentity {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PendingTurn {
+    #[serde(default)] started_at: Option<String>,
     id: String,
     cwd: String,
     user_messages: Vec<String>,
@@ -254,9 +260,14 @@ fn read_range(
         ended_claims: Vec::new(),
         warnings: Vec::new(),
     };
-    file.seek(SeekFrom::Start(previous.offset))
+    // Persist a byte position only. Rebuild an unfinished turn from the source log.
+    if let Some(resume)=batch.cursor.resume.take(){
+        batch.cursor.offset=resume;
+        batch.cursor.active=None;
+    }
+    file.seek(SeekFrom::Start(batch.cursor.offset))
         .map_err(|error| error.to_string())?;
-    let mut reader = BufReader::new(file.take(end - previous.offset));
+    let mut reader = BufReader::new(file.take(end - batch.cursor.offset));
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -290,6 +301,8 @@ fn read_range(
         if let Some(turn) = process_event(&mut batch.cursor, &event, path, enabled_at) {
             batch.turns.push(turn);
         }
+        if batch.cursor.active.is_none(){batch.cursor.resume=None}
+        else if payload["type"]=="task_started" && event["type"]=="event_msg"{batch.cursor.resume=Some(offset)}
         if batch
             .cursor
             .session
@@ -329,6 +342,7 @@ fn process_event(
                     return None;
                 }
                 cursor.active = Some(PendingTurn {
+                    started_at:event_time(event).map(|t|t.to_rfc3339()),
                     id: payload["turn_id"].as_str()?.to_string(),
                     cwd: session.cwd.clone(),
                     user_messages: Vec::new(),
@@ -421,10 +435,11 @@ fn process_event(
                             .to_string()
                     });
                 return Some(CodexTurn {
+                    started_at:active.started_at,
                     source_id: format!("codex:{}:{}", session.id, active.id),
                     session_id: session.id.clone(),
                     turn_id: active.id,
-                    completed_at: completed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    completed_at: completed.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
                     cwd: active.cwd,
                     repository_remote: remote,
                     repository_name,

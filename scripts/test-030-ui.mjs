@@ -48,6 +48,7 @@ function element(tag, text = '') {
     props: {},
     style: {},
     checked: false,
+    get options() { return this.children.filter(child => child.tag === 'option'); },
     listeners: new Map(),
     get isConnected() {
       let cur = this;
@@ -180,6 +181,11 @@ const loginStages = ['需求确认', '登录接口', '登录页面', '联调测�
   progress: [100, 80, 60, 0][i], owner: ['DeepSeek', 'Codex', 'Gemini', null][i],
 }));
 const loginTask = {
+  projectId: 'a', taskRevision: 7, planRevision: 2, needsReview: true, description: '',
+  events: [{
+    seq: 7, kind: 'reported', occurredAt: '2026-12-12T08:00:00Z', taskRevision: 7, planRevision: 2,
+    snapshot: { title: '开发登录功能', progress: 62, stages: loginStages, detail: { reportId: 5 } },
+  }],
   id: 'login', title: '开发登录功能', status: 'running', progress: 62, stages: loginStages,
   history: [1, 2, 1, 2, 0].map((i, n) => ({
     seq: 5 - n, stageId: loginStages[i].id, stageName: loginStages[i].name,
@@ -190,7 +196,7 @@ const loginTask = {
 
 async function handleInvoke(command, args) {
   if (command === 'project_tasks') return args.projectId === 'a'
-    ? [loginTask, { ...loginTask, id: 'next', stages: [], history: [], status: 'pending', progress: 0 }]
+    ? [loginTask, { ...loginTask, id: 'next', stages: [], history: [], events: [], status: 'pending', progress: 0 }]
     : [];
   if (command === 'plugin:dialog|open') return nextChosenDir;
   if (command === 'api_models') return ['gpt-4o-mini', 'deepseek-v4.1-flash'];
@@ -337,6 +343,9 @@ try {
     assert.equal(blocks.length, 4);
     assert.deepEqual(blocks.map(item => item.children[0].props.style.width), ['100%', '80%', '60%', '0%']);
     assert.equal(reports().length, 5);
+    assert.ok(text(panel.root).includes('计划与验收历史 · 1'));
+    assert.ok(text(panel.root).includes('计划 2 / 修订 7'));
+    assert.ok(text(panel.root).includes('查看检查建议'));
     assert.ok(!text(panel.root).includes('检索与向量索引'));
     for (const [index, count] of [[1,1],[1,5],[1,1],[2,2],[0,1],[3,0],[3,5]]) {
       clickNode(blocks[index]);

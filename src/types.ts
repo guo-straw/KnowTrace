@@ -14,6 +14,7 @@ export interface Workspace {
   warnings: string[];
 }
 
+export interface WorkProject { id: string; root: string; revision: number; archived: boolean }
 export interface Project {
   id: string;
   root: string;
@@ -44,6 +45,8 @@ export interface TaskDraft {
 
 export interface TaskStage extends StageDraft {
   assignmentId: number | null;
+  locked: boolean;
+  localOwner:boolean;
   id: string;
   share: number;
   progress: number;
@@ -62,7 +65,12 @@ export interface StageReport {
   reportedAt: string;
 }
 
+export interface TaskEvent {
+  seq: number; kind: string; occurredAt:string; taskRevision:number; planRevision:number;
+  snapshot: Omit<TaskDraft,'stages'> & { detail: {reason?:string; message?:string; from?:string; to?:string; assignmentId?:number; issue?:string} | null; stages:TaskStage[]; progress:number };
+}
 export interface ProjectTask extends TaskDraft {
+  events:TaskEvent[];taskRevision:number;planRevision:number;
   id: string;
   projectId: string;
   createdBy: string | null;

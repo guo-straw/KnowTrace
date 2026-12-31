@@ -95,7 +95,8 @@ async fn project_scope_uses_both_bases_and_one_page_budget() {
     let tasks = client
         .call("list_project_tasks", json!({"cwd":temp.path()}))
         .await;
-    assert_eq!(tasks["isError"], true);
+    assert_eq!(tasks["isError"], false);
+    assert_eq!(tasks["structuredContent"]["tasks"],json!([]));
     for (p, name) in projects.iter().zip(["dev", "review", "plain"]) {
         let cwd = Path::new(&p.root).join("src");
         let search = client

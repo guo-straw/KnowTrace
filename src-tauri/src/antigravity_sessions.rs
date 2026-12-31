@@ -73,7 +73,7 @@ pub fn read(
         let (id, title, parent, workspace, status, busy, modified) =
             row.map_err(|e| e.to_string())?;
         if modified_since.is_some_and(|since| {
-            DateTime::parse_from_rfc3339(&modified.replace(' ', "T")).is_ok_and(|at| at <= since)
+            DateTime::parse_from_rfc3339(&modified.replace(' ', "T")).is_ok_and(|at| at < since)
         }) {
             continue;
         }

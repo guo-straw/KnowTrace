@@ -1,4 +1,9 @@
 use super::*;
+use crate::projects::{ProjectStore, TaskAccess};
+fn local_store(dir: &Path) -> ProjectStore {
+    fs::create_dir_all(dir).unwrap();
+    ProjectStore::open(dir).unwrap()
+}
 use crate::storage::{ProjectInput, TaskDraft};
 
 fn project(vault: &mut Vault, cwd: &Path) -> String {
@@ -51,6 +56,8 @@ async fn project_tasks_recognize_legacy_git_by_origin_and_keep_checkouts_separat
         }
     }
     let client = Client::start(&dir.path().join("data"), &root, &dev).await;
+    let reopened = local_store(&dir.path().join("data"));
+    reopened.remember_origin(&repo.remote).unwrap();
     let create = |cwd: &Path, title: &str| {
         json!({
             "cwd":cwd, "agent":"Codex", "title":title, "stages":[{"name":"实现"}]
@@ -97,7 +104,7 @@ async fn project_tasks_recognize_legacy_git_by_origin_and_keep_checkouts_separat
 
     let list = ok(&client, "list_project_tasks", json!({"cwd":review})).await;
     assert_eq!(list["tasks"], json!([]));
-    assert_eq!(vault.projects().unwrap().len(), 1);
+    assert!(vault.projects().unwrap().is_empty());
     let second = ok(&client, "create_project_task", create(&review, "评审")).await;
     assert_ne!(second["task"]["projectId"], task["projectId"]);
     let cross = json!({"cwd":review,"taskId":task["id"]});
@@ -105,12 +112,8 @@ async fn project_tasks_recognize_legacy_git_by_origin_and_keep_checkouts_separat
         client.call("get_project_task", cross).await["isError"],
         true
     );
-    let reopened = Vault::open(&root).unwrap();
-    let projects = reopened.projects().unwrap();
-    assert_eq!(projects.len(), 2);
-    assert!(projects.iter().all(|p| p.git_id.as_ref() == Some(&repo.id)
-        && p.folder_id.is_none()
-        && p.default_id == p.git_id));
+    assert_eq!(reopened.projects().unwrap().len(), 2);
+    assert!(vault.projects().unwrap().is_empty());
     let tasks = reopened
         .project_tasks(task["projectId"].as_str().unwrap(), true)
         .unwrap();
@@ -123,10 +126,11 @@ async fn project_tasks_inherit_edits_and_preserve_parallel_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");
     let cwd = dir.path().join("app");
-    let mut vault = Vault::open(&root).unwrap();
-    let project_id = project(&mut vault, &cwd);
+    let mut vault = local_store(&dir.path().join("one"));
+    fs::create_dir_all(&cwd).unwrap();
+    let project_id = vault.register(cwd.to_str().unwrap()).unwrap().id;
     let a = Client::start(&dir.path().join("one"), &root, &cwd).await;
-    let b = Client::start(&dir.path().join("two"), &root, &cwd).await;
+    let b = Client::start(&dir.path().join("one"), &root, &cwd).await;
     let planned=ok(&a,"create_project_task",json!({"cwd":cwd,"agent":"DeepSeek","title":"登录","stages":[{"name":"接口"},{"name":"页面"}]})).await;
     let task = &planned["task"]["id"];
     let s = &planned["task"]["stages"][0]["id"];
@@ -178,10 +182,17 @@ async fn project_tasks_inherit_edits_and_preserve_parallel_reports() {
         true
     );
     assert_eq!(ok(&b, "get_project_task", read.clone()).await, snapshot);
+    assert_eq!(
+        b.call("take_over_task_stage", takeover.clone()).await["isError"],
+        true
+    );
+    let mut takeover = takeover;
+    takeover["requestId"] = json!("new-owner");
+    takeover["expectedAssignmentId"] = snapshot["task"]["stages"][0]["assignmentId"].clone();
     let inherited = ok(&b, "take_over_task_stage", takeover).await;
     assert_eq!(inherited["task"]["progress"], 50.);
     assert_ne!(inherited["editToken"], *token);
-    let edit = |key: &Value| json!({"cwd":cwd,"taskId":task,"editToken":key,"stages":[{"id":s,"name":"登录接口","weight":40},{"id":t,"name":"页面"}]});
+    let edit = |key: &Value| json!({"cwd":cwd,"taskId":task,"editToken":key,"stages":[{"id":s,"name":"登录接口"},{"id":t,"name":"页面"}]});
     assert_eq!(
         a.call("update_task_stages", edit(token)).await["isError"],
         true
@@ -195,7 +206,7 @@ async fn project_tasks_inherit_edits_and_preserve_parallel_reports() {
         true
     );
     let update = ok(&b, "update_task_stages", edit(&inherited["editToken"])).await;
-    assert_eq!(update["task"]["progress"], 52.);
+    assert_eq!(update["task"]["progress"], 50.);
     ok(
         &b,
         "report_stage_progress",
@@ -208,7 +219,7 @@ async fn project_tasks_inherit_edits_and_preserve_parallel_reports() {
         report(t, &second["claimReceipt"], 70),
     )
     .await;
-    assert_eq!(latest["task"]["progress"], 74.);
+    assert_eq!(latest["task"]["progress"], 75.);
     let saved = ok(&a, "get_project_task", read).await;
     let history = saved["task"]["history"].as_array().unwrap();
     assert_eq!(history.len(), 4);
@@ -224,13 +235,14 @@ async fn project_tasks_inherit_edits_and_preserve_parallel_reports() {
 }
 
 #[tokio::test]
-async fn project_tasks_only_one_claim_per_stage_and_active_vault() {
+async fn project_tasks_only_one_claim_per_stage_across_vaults() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");
     let cwd = dir.path().join("app");
     let data_dir = dir.path().join("one");
-    let mut vault = Vault::open(&root).unwrap();
-    let project_id = project(&mut vault, &cwd);
+    let mut vault = local_store(&dir.path().join("one"));
+    fs::create_dir_all(&cwd).unwrap();
+    let project_id = vault.register(cwd.to_str().unwrap()).unwrap().id;
     let draft: TaskDraft = serde_json::from_value(
         json!({"title":"用户需求","stages":[{"name":"用户预设","weight":100}]}),
     )
@@ -240,7 +252,7 @@ async fn project_tasks_only_one_claim_per_stage_and_active_vault() {
         .unwrap()
         .task;
     let a = Client::start(&data_dir, &root, &cwd).await;
-    let b = Client::start(&dir.path().join("two"), &root, &cwd).await;
+    let b = Client::start(&dir.path().join("one"), &root, &cwd).await;
     let list = json!({"cwd":cwd});
     let pending = ok(&a, "list_project_tasks", list.clone()).await;
     assert_eq!(pending["tasks"][0]["id"], task.id);
@@ -263,6 +275,10 @@ async fn project_tasks_only_one_claim_per_stage_and_active_vault() {
     );
     report["claimReceipt"] = success["structuredContent"]["claimReceipt"].clone();
     ok(&a, "report_stage_progress", report.clone()).await;
+    let mut claim = claim;
+    claim["requestId"] = json!("take1");
+    claim["expectedAssignmentId"] =
+        success["structuredContent"]["task"]["stages"][0]["assignmentId"].clone();
     let next = ok(&b, "take_over_task_stage", claim).await;
     assert!(next.get("editToken").is_none());
     assert_eq!(
@@ -279,13 +295,10 @@ async fn project_tasks_only_one_claim_per_stage_and_active_vault() {
     )
     .unwrap();
     assert_eq!(
-        ok(&a, "list_project_tasks", list.clone()).await["tasks"],
-        json!([])
+        ok(&a, "list_project_tasks", list.clone()).await["tasks"][0]["id"],
+        task.id
     );
-    assert_eq!(
-        a.call("report_stage_progress", report.clone()).await["isError"],
-        true
-    );
+    ok(&a, "report_stage_progress", report.clone()).await;
     fs::write(
         data_dir.join("workspace.json"),
         json!({"root":root}).to_string(),
@@ -293,11 +306,51 @@ async fn project_tasks_only_one_claim_per_stage_and_active_vault() {
     .unwrap();
     ok(&a, "report_stage_progress", report).await;
     let saved = vault.project_task(&project_id, &task.id).unwrap();
-    assert_eq!(saved.history.len(), 2);
+    assert_eq!(saved.history.len(), 3);
     assert_ne!(
         saved.history[0].assignment_id,
-        saved.history[1].assignment_id
+        saved.history[2].assignment_id
     );
     assert_eq!(saved.history[0].agent, saved.history[1].agent);
     assert_eq!(saved.stages[0].share, 100.);
+}
+
+#[tokio::test]
+async fn fresh_store_never_opens_a_default_library_or_blocks_tasks_on_corrupt_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("data");
+    let root = temp.path().join("missing");
+    let cwd = temp.path().join("work");
+    fs::create_dir_all(&cwd).unwrap();
+    let client = Client::start(&dir, &root, &cwd).await;
+    fs::remove_file(dir.join("workspace.json")).unwrap();
+    let mut store = local_store(&dir);
+    let project = store.register(cwd.to_str().unwrap()).unwrap();
+    let query = ok(&client, "search_memories", json!({"cwd":cwd,"limit":5})).await;
+    assert_eq!(query["reason"], "no_workspace");
+    let skipped = ok(&client, "submit_memory", json!({"cwd":cwd,"memories":[]})).await;
+    assert_eq!(skipped["status"], "skipped");
+    assert!(skipped.get("receipt").is_none());
+    let declined=client.call("submit_memory",json!({"cwd":cwd,"memories":[{"op":"create","title":"test","kind":"记录","summary":"x","details":"x","evidence":"x"}]})).await;
+    assert_eq!(declined["isError"], true);
+    fs::write(dir.join("workspace.json"), "{bad").unwrap();
+    let task = ok(
+        &client,
+        "create_project_task",
+        json!({"cwd":cwd,"agent":"test","title":"独立使用","stages":[{"name":"开发"}]}),
+    )
+    .await;
+    assert_eq!(task["task"]["projectId"], project.id);
+    assert_eq!(
+        ok(&client, "list_project_tasks", json!({"cwd":cwd})).await["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("workspace.json")).unwrap(),
+        "{bad"
+    );
+    assert!(!root.exists() && !dir.join("memories").exists());
 }

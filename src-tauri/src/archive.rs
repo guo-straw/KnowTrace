@@ -257,6 +257,8 @@ where
         embedding_key,
         embedding_ready,
     } = job;
+    let permitted=|| workspace.with_workspace(&root,|vault,pipeline|pipeline.check_archive(vault,&turn));
+    if !permitted()?{return Ok(())}
     let mut cli_success = None;
     let mut cli_error = None;
     let cli_attempted = cli.is_some();
@@ -300,6 +302,7 @@ where
         }
         match credentials {
             Ok(credentials) => {
+                if !permitted()?{return Ok(())}
                 workspace.with_workspace(&root, |_, pipeline| {
                     if cli_attempted {
                         pipeline.mark_extracting(&turn.source_id)?;
@@ -319,6 +322,7 @@ where
         }
     };
     workspace.with_workspace(&root, |vault, pipeline| {
+        if !pipeline.check_archive(vault,&turn)?{return Ok(())}
         match result {
             Ok(extraction) => {
                 pipeline.extraction_complete_from(
@@ -354,6 +358,7 @@ fn prepare_chat_from(
     let Some(turn) = pipeline.next_turn_for_sources(&config.archive_sources)? else {
         return Ok(None);
     };
+    if !pipeline.check_archive(vault,&turn)?{return Ok(None)}
     let topics = match pipeline.archive_topics(&turn) {
         Ok(topics) => topics,
         Err(error) => {
@@ -520,10 +525,10 @@ fn scan_external(
     if scan_until <= last_scan {
         return Ok(());
     }
-    let mut turns = external_sessions::read(source, since, last_scan, scan_until)?;
-    let originals = turns.clone();
+    let mut turns = external_sessions::read(source, since, (last_scan-chrono::Duration::seconds(5)).max(since), scan_until)?;
     state.with_workspace(root, |vault, pipeline| {
-        let track = route_turns(vault, &mut turns, config)?;
+        let originals = turns.clone();
+        let track = route_authorized(vault,pipeline,&mut turns,config,&enabled_at)?;
         if pipeline.meta(&key)?.as_deref() == Some(enabled_at.as_str()) {
             if !turns.is_empty() {
                 pipeline.ingest_external(&turns, track.then_some(originals.as_slice()))?;
@@ -570,7 +575,7 @@ fn scan_codex(state: &AppState, root: &Path, config: &AppConfig) -> Result<(), S
                 codex::CodexSurface::Unknown => None,
             };
             config.archives(surface.source())
-                && surface_cutoff.is_none_or(|cutoff| turn.completed_at.as_str() >= cutoff)
+                && surface_cutoff.is_none_or(|cutoff| starts_after(turn,cutoff))
         });
         let originals = batch.turns.clone();
         state.with_workspace(root, |vault, pipeline| {
@@ -578,7 +583,7 @@ fn scan_codex(state: &AppState, root: &Path, config: &AppConfig) -> Result<(), S
                 return Ok(());
             }
             vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
-            if route_turns(vault, &mut batch.turns, config)? {
+            if route_authorized(vault,pipeline,&mut batch.turns,config,&enabled_at)? {
                 pipeline.ingest_folder(false, &path, &batch.cursor, &batch.turns, &originals)?;
             } else {
                 pipeline.ingest(&path, &batch.cursor, &batch.turns)?;
@@ -624,7 +629,7 @@ fn scan_harness(state: &AppState, root: &Path, config: &AppConfig) -> Result<(),
                         return Ok(());
                     }
                     vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
-                    if route_turns(vault, &mut batch.turns, config)? {
+                    if route_authorized(vault,pipeline,&mut batch.turns,config,&enabled_at)? {
                         pipeline.ingest_folder(
                             true,
                             &path,
@@ -651,6 +656,25 @@ fn scan_harness(state: &AppState, root: &Path, config: &AppConfig) -> Result<(),
     }
 }
 
+fn starts_after(turn:&CodexTurn,cutoff:&str)->bool{
+   let parse=|s:&str|s.parse::<chrono::DateTime<Utc>>().ok();
+   turn.started_at.as_deref().and_then(parse).zip(parse(cutoff)).is_some_and(|(a,b)|a>=b)
+}
+
+fn route_authorized(vault:&crate::storage::Vault,pipeline:&Pipeline,turns:&mut Vec<CodexTurn>,config:&AppConfig,enabled:&str)->Result<bool,String>{
+    if vault.project_directory.is_none(){return route_turns(vault,turns,config)}
+    let mut allowed=Vec::new();
+    for mut turn in turns.drain(..){
+        if !starts_after(&turn,enabled){continue}
+        if let Some(project)=vault.archive_project(&turn,pipeline)?{
+            vault.route_project_turn(&project,&mut turn);
+            if !turn.repositories().is_empty(){allowed.push(turn)}
+        }
+    }
+    *turns=allowed;
+    Ok(false)
+}
+
 fn route_turns(
     vault: &crate::storage::Vault,
     turns: &mut [CodexTurn],
@@ -672,6 +696,7 @@ pub(crate) fn assign_waiting_projects(
     pipeline: &mut Pipeline,
     config: &AppConfig,
 ) -> Result<(), String> {
+    if vault.project_directory.is_some(){return Ok(())}
     let projects = vault.projects()?;
     if projects.is_empty() {
         return assign_waiting_folders(pipeline, config);

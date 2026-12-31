@@ -74,6 +74,7 @@ async fn archive_acceptance(
     let mut manual = String::new();
     for (index, (user, assistant)) in materials.iter().enumerate() {
         let turn = CodexTurn {
+            started_at: None,
             source_id: format!("live-archive:{index}"),
             session_id: "live-archive".into(),
             turn_id: format!("turn-{index}"),

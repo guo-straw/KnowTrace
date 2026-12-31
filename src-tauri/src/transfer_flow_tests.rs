@@ -47,7 +47,6 @@ fn state_in(directory: &Path, started_at: Option<String>) -> AppState {
     }
     AppState {
         settings_path: data.join("workspace.json"),
-        default_root: vault.root.clone(),
         vault: Mutex::new(Some(vault)),
         settings: Mutex::new(settings),
         pipeline: Mutex::new(Some(pipeline)),
@@ -153,7 +152,7 @@ fn memory_import_flow_updates_workspace_and_reuses_ready_vector_on_repeat() {
                 .pending_embeddings,
             0
         );
-        rusqlite::Connection::open(state.default_root.join(".aimemory/pipeline.sqlite"))
+        rusqlite::Connection::open(state.workspace_root().unwrap().unwrap().join(".aimemory/pipeline.sqlite"))
             .unwrap()
             .query_row(
                 "SELECT vector FROM embeddings WHERE memory_id='IMPORTED-A'",
@@ -199,7 +198,7 @@ fn memory_import_flow_updates_workspace_and_reuses_ready_vector_on_repeat() {
         assert_eq!(fs::read_to_string(memory.summary.path).unwrap(), original);
     }
     let vector_after: Vec<u8> =
-        rusqlite::Connection::open(state.default_root.join(".aimemory/pipeline.sqlite"))
+        rusqlite::Connection::open(state.workspace_root().unwrap().unwrap().join(".aimemory/pipeline.sqlite"))
             .unwrap()
             .query_row(
                 "SELECT vector FROM embeddings WHERE memory_id='IMPORTED-A'",

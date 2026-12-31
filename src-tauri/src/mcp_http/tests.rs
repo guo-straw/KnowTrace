@@ -103,7 +103,7 @@ async fn http_clients_use_real_tools_and_follow_the_current_vault() {
             .collect::<Vec<_>>(),
         ["submit_memory", "propose_topic", "claim_memory_task", "submit_memory_task", "search_memories", "list_memory_sections", "read_memory",
          "list_project_tasks", "get_project_task", "create_project_task", "claim_project_task",
-         "update_task_stages", "take_over_task_stage", "report_stage_progress"]
+         "update_task_stages", "take_over_task_stage", "report_stage_progress", "get_review_hints"]
     );
     for (root, memory_id, expected) in [
         (&first, &id, "第一份记忆库"),

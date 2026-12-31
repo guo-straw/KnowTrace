@@ -176,6 +176,7 @@ fn serve_bodies(
 
 fn turn() -> CodexTurn {
     CodexTurn {
+        started_at: None,
         submission_receipt: None,
         claim_receipts: Vec::new(),
         source_id: "session:turn".into(),

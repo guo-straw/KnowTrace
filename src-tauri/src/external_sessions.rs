@@ -61,10 +61,11 @@ fn read_antigravity_directory(directory: &Path, source: &str, since: DateTime<Ut
         let mut steps = session.steps.split_inclusive(|step| step.kind == 14);
         let mut user = steps.next().and_then(|group| group.last()).filter(|step| step.kind == 14);
         for group in steps {
-            if let Some(user) = user.filter(|step| step.at.is_some_and(|at| at > since) && !step.text.trim().is_empty()) {
+            if let Some(user) = user.filter(|step| step.at.is_some_and(|at| at >= since) && !step.text.trim().is_empty()) {
                 if let Some(assistant) = group.iter().rev().find(|step| step.kind == 15 && step.done && !step.text.trim().is_empty()) {
                     if let Some(completed_at) = assistant.at.filter(|at| *at <= scan_until) {
                         result.push(Exchange {
+                            started_at:user.at.unwrap(),
                             session_id: session.id.clone(), turn_id: user.index.to_string(), completed_at,
                             user_text: user.text.clone(), assistant_text: assistant.text.clone(),
                         }.into_turn(source, &session.file, &session.cwd));
@@ -77,6 +78,7 @@ fn read_antigravity_directory(directory: &Path, source: &str, since: DateTime<Ut
     Ok(result)
 }
 struct Exchange {
+    started_at:DateTime<Utc>,
     session_id: String,
     turn_id: String,
     completed_at: DateTime<Utc>,
@@ -96,10 +98,11 @@ impl Exchange {
         crate::code_context::collect_paths(&self.user_text, cwd, &mut paths);
         crate::code_context::collect_paths(&self.assistant_text, cwd, &mut paths);
         CodexTurn {
+            started_at:Some(self.started_at.to_rfc3339()),
             source_id: format!("{session_id}:{}", self.turn_id),
             session_id,
             turn_id: self.turn_id,
-            completed_at: self.completed_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            completed_at: self.completed_at.to_rfc3339_opts(SecondsFormat::AutoSi, true),
             cwd: cwd.into(),
             repository_remote,
             repository_name,
@@ -127,18 +130,18 @@ fn read_minimax(path: &Path, since: DateTime<Utc>, last_scan: DateTime<Utc>, sca
               WHERE u.session_id=t.session_id AND u.turn_id=t.turn_id AND u.role='user' ORDER BY u.id LIMIT 1),
              (SELECT json_extract(a.data_json,'$.msg_content') FROM local_runtime_message_rows a
               WHERE a.session_id=t.session_id AND a.turn_id=t.turn_id AND a.role='assistant'
-                AND json_extract(a.data_json,'$.finish_reason')='stop' ORDER BY a.id DESC LIMIT 1)
+                AND json_extract(a.data_json,'$.finish_reason')='stop' ORDER BY a.id DESC LIMIT 1), t.accepted_at_ms
          FROM local_runtime_turn_ingress t JOIN local_runtime_sessions s USING(session_id)
-         WHERE t.status='completed' AND t.accepted_at_ms>?1 AND t.completed_at_ms>?2 AND t.completed_at_ms<=?3
+         WHERE t.status='completed' AND t.accepted_at_ms>=?1 AND t.completed_at_ms>=?2 AND t.completed_at_ms<=?3
            AND s.session_kind='conversation' AND COALESCE(s.parent_session_id,'')=''",
     ).map_err(|e| e.to_string())?;
     let rows = statement.query_map([since.timestamp_millis(), last_scan.timestamp_millis(), scan_until.timestamp_millis()], |row| Ok((
         row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
-        row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?,
+        row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?,row.get::<_, i64>(6)?,
     ))).map_err(|e| e.to_string())?;
     let mut turns = Vec::new();
     for row in rows {
-        let (session_id, turn_id, timestamp, cwd, user, assistant) = row.map_err(|e| e.to_string())?;
+        let (session_id, turn_id, timestamp, cwd, user, assistant,accepted) = row.map_err(|e| e.to_string())?;
         if !Path::new(&cwd).is_absolute()
             || Path::new(&cwd).file_name().is_some_and(|name| name.to_string_lossy().starts_with("knowtrace-minimax-"))
         {
@@ -146,7 +149,8 @@ fn read_minimax(path: &Path, since: DateTime<Utc>, last_scan: DateTime<Utc>, sca
         }
         if let (Some(user_text), Some(assistant_text), Some(completed_at)) = (user, assistant, DateTime::from_timestamp_millis(timestamp)) {
             if !user_text.trim().is_empty() && !assistant_text.trim().is_empty() {
-                turns.push(Exchange { session_id, turn_id, completed_at, user_text, assistant_text }.into_turn("minimax", path, &cwd));
+                let Some(started_at)=DateTime::from_timestamp_millis(accepted).filter(|s|*s>=since&&*s<=completed_at) else{continue};
+                turns.push(Exchange { session_id, turn_id, started_at, completed_at, user_text, assistant_text }.into_turn("minimax", path, &cwd));
             }
         }
     }
@@ -181,7 +185,7 @@ fn read_gemini(home: &Path, since: DateTime<Utc>, last_scan: DateTime<Utc>, scan
             let modified: SystemTime = entry.metadata().and_then(|meta| meta.modified()).map_err(|e| e.to_string())?;
             let modified = DateTime::<Utc>::from(modified);
             // Gemini records response text immediately before writing its scheduled tool calls.
-            if modified <= last_scan || modified > scan_until {
+            if modified < last_scan || modified > scan_until {
                 continue;
             }
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
@@ -242,7 +246,7 @@ fn gemini_text(value: &Value) -> String {
 }
 
 fn gemini_exchanges(session: &str, messages: &[Value], since: DateTime<Utc>) -> Vec<Exchange> {
-    let mut user: Option<(&str, String)> = None;
+    let mut user: Option<(&str, String, DateTime<Utc>)> = None;
     let mut reply = None;
     let mut turns = Vec::new();
     for message in messages {
@@ -254,18 +258,18 @@ fn gemini_exchanges(session: &str, messages: &[Value], since: DateTime<Utc>) -> 
                 }
                 turns.extend(reply.take());
                 let started = message["timestamp"].as_str().and_then(|time| time.parse::<DateTime<Utc>>().ok());
-                user = started.filter(|time| *time > since).and_then(|_| message["id"].as_str()).map(|id| (id, text));
+                user = started.filter(|time| *time >= since).and_then(|at| message["id"].as_str().map(|id| (id,text,at)));
             }
             Some("gemini") => {
                 reply = None;
                 if message["toolCalls"].as_array().is_some_and(|calls| !calls.is_empty()) {
                     continue;
                 }
-                let Some((id, user_text)) = user.as_ref() else { continue };
+                let Some((id, user_text, started_at)) = user.as_ref() else { continue };
                 let text = gemini_text(&message["content"]);
                 let completed = message["timestamp"].as_str().and_then(|time| time.parse::<DateTime<Utc>>().ok());
-                if let Some(completed_at) = completed.filter(|time| *time > since && !text.trim().is_empty()) {
-                    reply = Some(Exchange { session_id: session.into(), turn_id: (*id).into(), completed_at, user_text: user_text.clone(), assistant_text: text });
+                if let Some(completed_at) = completed.filter(|time| *time >= *started_at && !text.trim().is_empty()) {
+                    reply = Some(Exchange { started_at:*started_at,session_id: session.into(), turn_id: (*id).into(), completed_at, user_text: user_text.clone(), assistant_text: text });
                 }
             }
             Some("error") => reply = None,
@@ -293,7 +297,7 @@ mod tests {
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].source_id, format!("antigravity-app:{id}:0"));
         assert_eq!((turns[0].user_text.as_str(), turns[0].assistant_text.as_str()), ("ask", "yes"));
-        assert!(read_antigravity_directory(root.path(), "antigravity-app", at, at, after).unwrap().is_empty());
+        assert_eq!(read_antigravity_directory(root.path(), "antigravity-app", at, at, after).unwrap().len(),1);
     }
 
     #[test]

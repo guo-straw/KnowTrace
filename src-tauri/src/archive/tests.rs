@@ -1,3 +1,4 @@
+use crate::projects::TaskAccess;
 use super::*;
 use crate::{
     model_api::{ApiUsage, ChatExtraction, ExtractedMemory},

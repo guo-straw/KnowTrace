@@ -40,7 +40,6 @@ fn state_in(directory: &Path) -> AppState {
     )
     .unwrap();
     AppState {
-        default_root: vault.root.clone(),
         vault: Mutex::new(Some(vault)),
         settings_path,
         settings: Mutex::new(settings),
@@ -71,6 +70,7 @@ fn service() -> ServiceCredentials {
 
 fn turn() -> CodexTurn {
     CodexTurn {
+        started_at: None,
         submission_receipt: None,
         claim_receipts: Vec::new(),
         source_id: "codex:migration-session:turn-1".into(),
@@ -437,6 +437,7 @@ fn refuses_in_flight_work_then_migrates_after_its_result_is_saved() {
     let source = state.workspace_root().unwrap().unwrap();
     prepare_memories(&state);
     let turn = CodexTurn {
+        started_at: None,
         submission_receipt: None,
         claim_receipts: Vec::new(),
         source_id: "codex:migration-session:turn-2".into(),
@@ -698,7 +699,7 @@ fn activating_archive_always_persists_the_new_baseline_even_when_one_was_saved_b
 
 #[test]
 fn project_tasks_survive_rebuild_failed_move_and_migration_after_report() {
-    use crate::storage::{ProjectInput, TaskChange, TaskDraft};
+    use crate::storage::{ProjectInput, TaskChange, TaskDraft,TaskAccess};
     let directory = tempfile::tempdir().unwrap();
     let state = state_in(directory.path());
     let cwd = directory.path().join("checkout");
@@ -769,8 +770,9 @@ fn project_tasks_survive_rebuild_failed_move_and_migration_after_report() {
     let moved = migrate(&state, &target).unwrap();
     assert_eq!(moved.projects, old.projects);
     let mut dest = Vault::open(&target).unwrap();
+    let assigned=dest.project_task(&project.id,&task_id).unwrap().stages[0].assignment_id;
     let result = dest
-        .change_task(
+        .apply_task(
             &project.id,
             &task_id,
             TaskChange::Claim {
@@ -779,7 +781,7 @@ fn project_tasks_survive_rebuild_failed_move_and_migration_after_report() {
                 initial: vec![],
                 edit_token: None,
                 takeover: true,
-            },
+            },crate::projects::Conditions{expected_assignment_id:assigned,request_id:Some("migration-owner".into()),..Default::default()}
         )
         .unwrap();
     assert_eq!(result.task.progress, 65.);

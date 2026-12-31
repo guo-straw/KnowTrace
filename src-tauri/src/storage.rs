@@ -1,9 +1,16 @@
 mod topics;
 pub use topics::*;
+mod permissions;
+pub(crate) use permissions::Permission;
 mod projects;
 pub use projects::{Project, ProjectInput};
-mod tasks;
-pub use tasks::{ProjectTask, StageDraft, TaskChange, TaskDraft};
+#[cfg(test)]
+pub(crate) use crate::projects::{TaskDraft,TaskChange,TaskAccess};
+#[cfg(test)]
+impl TaskAccess for Vault{
+ fn task_db(&self)->&Connection{&self.db}
+ fn writable(&self,db:&Connection,id:&str)->Result<(),String>{db.query_row("SELECT 1 FROM projects WHERE id=?1",[id],|_|Ok(())).map_err(|e|e.to_string())}
+}
 use self::files::AttachmentLink;
 pub use self::files::{Attachment, FileChange, FileView};
 use crate::memory_markdown::{self, conclusion, excerpt, EvidenceSource, Suggestion};
@@ -250,6 +257,7 @@ struct Document {
 }
 
 pub struct Vault {
+    pub(crate) project_directory:Option<PathBuf>,
     pub root: PathBuf,
     db: Connection,
     repositories: BTreeMap<String, Repository>,
@@ -318,8 +326,11 @@ impl Vault {
         }
         topics::initialize(&db, &root)?;
         projects::initialize(&db)?;
-        tasks::initialize(&db)?;
+        permissions::initialize(&db)?;
+        #[cfg(test)]
+        crate::projects::initialize(&db)?;
         let mut vault = Self {
+            project_directory:None,
             root,
             db,
             repositories: repositories

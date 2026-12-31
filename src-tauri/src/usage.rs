@@ -329,6 +329,7 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub(crate) fn unavailable(directory:&Path,error:String)->Self{Self{path:directory.join("codex-usage.sqlite"),scanning:AtomicBool::new(false),status:Mutex::new(ScanStatus{errors:vec![error],..Default::default()})}}
     pub fn new(directory: &Path) -> Result<Self, String> {
         let path = directory.join("codex-usage.sqlite");
         let store = Store::open(&path)?;

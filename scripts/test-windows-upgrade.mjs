@@ -56,6 +56,18 @@ try {
         const linked = db.prepare('SELECT root FROM projects WHERE folder_id=?').get(repo);
         if (!linked) continue;
         assert.equal(nativePath(linked.root), project);
+        // Wait for the new binary, since the baseline also has a projects table.
+        const tasksPath = join(appData, 'projects.sqlite');
+        if (!existsSync(tasksPath)) continue;
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='binding_periods'").get()) continue;
+        const tasks = new DatabaseSync(tasksPath, { readOnly: true });
+        try {
+          if (!tasks.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_events'").get()) continue;
+          assert.equal(tasks.prepare('SELECT count(*) AS n FROM project_tasks').get().n, 0);
+          assert.equal(db.prepare('SELECT count(*) AS n FROM binding_periods').get().n, 0);
+        } finally {
+          tasks.close();
+        }
       }
       loaded = true;
     } finally {

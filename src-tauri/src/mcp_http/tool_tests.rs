@@ -223,7 +223,7 @@ async fn http_search_defaults_to_current_repository_five_summaries_and_reads_on_
         names,
         vec!["submit_memory", "propose_topic", "claim_memory_task", "submit_memory_task", "search_memories", "list_memory_sections", "read_memory",
             "list_project_tasks", "get_project_task", "create_project_task", "claim_project_task",
-            "update_task_stages", "take_over_task_stage", "report_stage_progress"]
+            "update_task_stages", "take_over_task_stage", "report_stage_progress", "get_review_hints"]
     );
     let first = client
         .call("search_memories", json!({"query":"为什么改成轮询"}))
@@ -320,11 +320,11 @@ async fn http_handshake_returns_server_and_tool_metadata() {
         env!("CARGO_PKG_VERSION")
     );
     let listed = client.service.list_all_tools().await.unwrap();
-    assert_eq!(listed.len(), 14);
+    assert_eq!(listed.len(), 15);
     for tool in listed {
         let tool = serde_json::to_value(tool).unwrap();
         let name = tool["name"].as_str().unwrap();
-        assert_eq!(tool["annotations"]["readOnlyHint"], matches!(name, "search_memories" | "list_memory_sections" | "read_memory" | "list_project_tasks" | "get_project_task"));
+        assert_eq!(tool["annotations"]["readOnlyHint"], matches!(name, "search_memories" | "list_memory_sections" | "read_memory" | "list_project_tasks" | "get_project_task" | "get_review_hints"));
         assert_eq!(tool["annotations"]["destructiveHint"], matches!(name, "update_task_stages" | "take_over_task_stage"));
         assert!(tool["description"].as_str().unwrap().len() > 0);
     }
@@ -669,7 +669,7 @@ async fn submit_memory_receipt_survives_reopen_and_invalid_submission_queues_fal
     let submitted = client.call("submit_memory", json!({"cwd":project,"memories":[{"op":"create","title":"保存频率","kind":"决策","summary":"每两秒查询","details":"终态停止","evidence":"每两秒查询"}]})).await;
     assert_eq!(submitted["isError"], false);
     let receipt = submitted["structuredContent"]["receipt"].as_str().unwrap().to_string();
-    let mut turn = CodexTurn { source_id:"codex:s:1".into(), session_id:"s".into(), turn_id:"1".into(), completed_at:"2026-11-21T03:00:01Z".into(), cwd:project.display().to_string(), repository_remote:Some("https://github.com/example/project".into()), repository_name:"project".into(), user_text:"每两秒查询".into(), assistant_text:"终态停止".into(), session_path:project.join("rollout.jsonl").display().to_string(), codex_surface: None, submission_receipt:Some(receipt), claim_receipts:Vec::new(), code_repositories:Vec::new(), produced_files:Default::default() };
+    let mut turn = CodexTurn { started_at: None, source_id:"codex:s:1".into(), session_id:"s".into(), turn_id:"1".into(), completed_at:"2026-11-21T03:00:01Z".into(), cwd:project.display().to_string(), repository_remote:Some("https://github.com/example/project".into()), repository_name:"project".into(), user_text:"每两秒查询".into(), assistant_text:"终态停止".into(), session_path:project.join("rollout.jsonl").display().to_string(), codex_surface: None, submission_receipt:Some(receipt), claim_receipts:Vec::new(), code_repositories:Vec::new(), produced_files:Default::default() };
     let mut pipeline = Pipeline::open(&vault_path).unwrap();
     let ingest = |pipeline: &mut Pipeline, turn: &CodexTurn| pipeline.ingest(Path::new(&turn.session_path), &RolloutCursor::default(), std::slice::from_ref(turn)).unwrap();
     ingest(&mut pipeline, &turn);

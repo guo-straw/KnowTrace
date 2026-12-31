@@ -1,7 +1,7 @@
 import { displayPath } from './paths';
 import type { Project, Repository, Workspace } from './types';
 
-export function projectName(project: Project) {
+export function projectName(project: Pick<Project, "root">) {
   return displayPath(project.root).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || project.root;
 }
 

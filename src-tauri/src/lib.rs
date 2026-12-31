@@ -17,6 +17,8 @@ mod external_sessions;
 mod mcp_http;
 mod memory_markdown;
 pub mod model_api;
+mod projects;
+use projects::{ProjectStore,TaskAccess};
 pub mod pipeline;
 pub mod search;
 mod rules;
@@ -52,7 +54,6 @@ use tauri_plugin_opener::OpenerExt;
 struct AppState {
     vault: Mutex<Option<Vault>>,
     settings_path: PathBuf,
-    default_root: PathBuf,
     settings: Mutex<SettingsStore>,
     pipeline: Mutex<Option<Pipeline>>,
     recovered_roots: Mutex<BTreeSet<PathBuf>>,
@@ -86,10 +87,7 @@ impl AppState {
                 return work(vault, pipeline);
             }
         }
-        // Requests already sent finish in the vault where they started.
-        let mut vault = Vault::open(root)?;
-        let mut pipeline = Pipeline::open(root)?;
-        work(&mut vault, &mut pipeline)
+        Err("记忆库已切换，已停止处理原库任务".into())
     }
 }
 
@@ -228,7 +226,12 @@ async fn project_save(
         .clone();
     let mut current = state.vault.lock().map_err(|e| e.to_string())?;
     let vault = current.as_mut().ok_or("请先打开记忆库")?;
+    let mut store=ProjectStore::open(&state.data_directory)?;
+    let work=store.register(&input.root)?;
     let project = vault.save_project(input)?;
+    let old=vault.permissions(&work.id,&work.root)?;
+    let items=project.repositories().map(|id|old.iter().find(|r|r.target==*id).cloned().unwrap_or(storage::Permission{target:id.clone(),can_read:true,can_archive:true,can_review:false,generation:0,start:None})).collect();
+    vault.set_permissions(&work.id,&work.root,items,false)?;
     if let Some(pipeline) = state.pipeline.lock().map_err(|e| e.to_string())?.as_mut() {
         archive::assign_waiting_projects(vault, pipeline, &config)?;
     }
@@ -236,51 +239,78 @@ async fn project_save(
 }
 
 #[tauri::command]
-fn project_list(state: State<'_, AppState>) -> Result<Vec<storage::Project>, String> {
-    let current = state.vault.lock().map_err(|e| e.to_string())?;
-    current.as_ref().ok_or("请先打开记忆库")?.projects()
-}
-
-#[tauri::command]
-fn project_tasks(
-    project_id: String,
-    state: State<'_, AppState>,
-) -> Result<Vec<storage::ProjectTask>, String> {
-    let current = state.vault.lock().map_err(|e| e.to_string())?;
-    current
-        .as_ref()
-        .ok_or("请先打开记忆库")?
-        .project_tasks(&project_id, true)
-}
-
-#[tauri::command]
-fn save_project_task(
-    project_id: String,
-    task_id: Option<String>,
-    input: storage::TaskDraft,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let mut current = state.vault.lock().map_err(|e| e.to_string())?;
-    let vault = current.as_mut().ok_or("请先打开记忆库")?;
-    if let Some(id) = task_id {
-        vault.change_task(&project_id, &id, storage::TaskChange::UserEdit(input))?;
-    } else {
-        vault.create_project_task(&project_id, input, None)?;
+async fn project_access(project_id:String,workspace:String,items:Option<Vec<storage::Permission>>,unlink:bool,state:State<'_,AppState>)->Result<Vec<storage::Permission>,String>{
+    let _transition=state.workspace_transition.write().await;
+    let p=ProjectStore::open(&state.data_directory)?.projects()?.into_iter().find(|p|p.id==project_id&&!p.archived).ok_or("项目未激活")?;
+    let mut guard=state.vault.lock().map_err(|e|e.to_string())?;
+    let vault=guard.as_mut().filter(|v|v.root==Path::new(&workspace)).ok_or("记忆库已变化，请刷新")?;
+    if let Some(next)=items{
+      let prior=vault.permissions(&p.id,&p.root)?;
+      if prior.iter().map(|i|(&i.target,i.generation)).ne(next.iter().map(|i|(&i.target,i.generation))){return Err("授权已变化，请刷新".into())}
+      vault.set_permissions(&p.id,&p.root,next,unlink)?;
     }
-    Ok(())
+    vault.permissions(&p.id,&p.root)
 }
-
 #[tauri::command]
-fn accept_project_task(
-    project_id: String,
-    task_id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let mut current = state.vault.lock().map_err(|e| e.to_string())?;
-    let vault = current.as_mut().ok_or("请先打开记忆库")?;
-    vault.change_task(&project_id, &task_id, storage::TaskChange::Accept)?;
-    Ok(())
+fn project_review(project_id:String,input:serde_json::Value,state:State<'_,AppState>)->Result<serde_json::Value,String>{
+ if input["action"]=="hints"{
+   let project=ProjectStore::open(&state.data_directory)?.projects()?.into_iter().find(|p|p.id==project_id).ok_or("项目不存在")?;
+   let mut v=input;v["cwd"]=serde_json::json!(project.root);
+   return projects::review::hints(&state.data_directory,v)
+ }
+ projects::review::command(&state.data_directory,&project_id,input)
 }
+#[tauri::command]
+fn project_backup(action:String,backup:Option<String>,state:State<'_,AppState>)->Result<serde_json::Value,String>{
+  projects::migration::backup(&state.data_directory,&action,backup.as_deref())
+}
+#[tauri::command]
+fn project_migration(root:String,expected:Option<String>,keep_current:bool,trusted:bool,state:State<'_,AppState>)->Result<serde_json::Value,String>{
+  let path=Path::new(&root);
+  if expected.is_none(){projects::migration::discover(&state.data_directory,path)?;}
+  projects::migration::transfer(&state.data_directory,path,expected.as_deref(),keep_current,trusted)
+}
+#[tauri::command]
+fn project_register(root:String,state:State<'_,AppState>)->Result<projects::WorkProject,String>{
+    ProjectStore::open(&state.data_directory)?.register(&root)
+}
+#[tauri::command]
+fn project_revise(id:String,revision:i64,root:Option<String>,archived:bool,state:State<'_,AppState>)->Result<(),String>{
+    ProjectStore::open(&state.data_directory)?.revise(&id,revision,root,archived)
+}
+#[tauri::command]
+fn project_list(state: State<'_, AppState>) -> Result<Vec<projects::WorkProject>, String> {
+    ProjectStore::open(&state.data_directory)?.projects()
+}
+#[tauri::command]
+fn project_tasks(project_id:String,state:State<'_,AppState>)->Result<Vec<projects::ProjectTask>,String>{
+    ProjectStore::open(&state.data_directory)?.project_tasks(&project_id,true)
+}
+#[tauri::command]
+fn save_project_task(project_id:String,task_id:Option<String>,input:projects::TaskDraft,conditions:Option<projects::Conditions>,state:State<'_,AppState>)->Result<(),String>{
+   let mut store=ProjectStore::open(&state.data_directory)?;
+   if let Some(id)=task_id{
+      let c=conditions.ok_or("请刷新任务后再编辑")?;
+      c.desktop()?;
+      store.apply_task(&project_id,&id,projects::TaskChange::UserEdit(input),c)?;
+   }else{store.create_project_task(&project_id,input,None)?;}
+   Ok(())
+}
+#[tauri::command]
+fn project_decision(project_id:String,task_id:String,action:String,reason:String,issue:Option<String>,stage_id:Option<String>,progress:Option<u8>,conditions:projects::Conditions,state:State<'_,AppState>)->Result<(),String>{
+   conditions.desktop()?;
+   let change=match action.as_str(){
+     "accept"=>projects::TaskChange::Accept,
+     "work"=>projects::TaskChange::Desktop{stage_id:stage_id.ok_or("请选择阶段")?,progress,message:reason},
+     "rework"=>projects::TaskChange::Rework{reason,same_cause:issue.is_some(),issue},
+     "feedback"=>projects::TaskChange::Feedback{message:reason},
+     _=>return Err("未知操作".into())
+   };
+   ProjectStore::open(&state.data_directory)?.apply_task(&project_id,&task_id,change,conditions)?;
+   Ok(())
+}
+#[tauri::command]
+fn workspace_configured(state:State<'_,AppState>)->bool{state.settings_path.is_file()}
 
 #[tauri::command]
 async fn repository_add(
@@ -395,7 +425,7 @@ async fn semantic_search(
 
 #[tauri::command]
 async fn mcp_info(state: State<'_, AppState>) -> Result<mcp_connection::McpInfo, String> {
-    let root = state.workspace_root()?.ok_or("请先打开记忆库")?;
+    let root = state.workspace_root()?.unwrap_or_default();
     Ok(mcp_connection::connection_info(
         &state.data_directory,
         &root,
@@ -1014,18 +1044,30 @@ pub fn run() {
         )
         .setup(|app| {
             let data_dir = config::application_data_dir()?;
+            #[cfg(debug_assertions)]
+            if let Some(window)=app.get_webview_window("main"){
+                use tauri::Listener;
+                window.set_title(&format!("知迹 · KnowTrace {} 开发版",env!("CARGO_PKG_VERSION")))?;
+                app.listen("knowtrace-ready",move |event|{
+                    eprintln!("KnowTrace dev ready. Visible={:?} {}",window.is_visible(),event.payload());
+                });
+            }
             fs::create_dir_all(&data_dir)?;
-            let settings = SettingsStore::load(&data_dir, codex::default_codex_directory())?;
+            let settings = SettingsStore::load(&data_dir, codex::default_codex_directory()).unwrap_or_else(|error|SettingsStore::disabled(&data_dir,error));
+            if let Err(error)=ProjectStore::open(&data_dir){eprintln!("项目中心不可用 {error}");}
+            let old=fs::read(data_dir.join("workspace.json")).ok().and_then(|v|serde_json::from_slice::<SavedWorkspace>(&v).ok()).map(|s|s.root).unwrap_or_else(||data_dir.join("memories"));
+            if let Err(error)=projects::migration::discover(&data_dir,&old){eprintln!("旧任务核对：{error}");}
             let mcp_runtime = mcp_http::HttpRuntime::default();
             let _ = tauri::async_runtime::block_on(mcp_runtime.start(&data_dir));
             app.manage(mcp_runtime);
             app.manage(Mutex::new(codex::access::History::default()));
             app.manage(update::Runtime::default());
-            app.manage(usage::Runtime::new(&data_dir)?);
+            let usage=usage::Runtime::new(&data_dir);
+            let usage_ready=usage.is_ok();
+            app.manage(usage.unwrap_or_else(|e|usage::Runtime::unavailable(&data_dir,e)));
             app.manage(AppState {
                 vault: Mutex::new(None),
                 settings_path: data_dir.join("workspace.json"),
-                default_root: data_dir.join("memories"),
                 settings: Mutex::new(settings),
                 pipeline: Mutex::new(None),
                 recovered_roots: Mutex::new(BTreeSet::new()),
@@ -1056,7 +1098,7 @@ pub fn run() {
                 })
                 .build(app)?;
             archive::start(app.handle());
-            usage::start(app.handle());
+            if usage_ready && !(cfg!(debug_assertions) && std::env::var_os("KNOWTRACE_DEV_SKIP_USAGE").is_some()){usage::start(app.handle());}
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1087,7 +1129,7 @@ pub fn run() {
             project_list,
             project_tasks,
             save_project_task,
-            accept_project_task,
+            project_backup, project_review, project_access, project_migration, project_decision, project_register, project_revise, workspace_configured,
             repository_link_checkout,
             repository_update,
             repository_delete,

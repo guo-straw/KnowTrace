@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { Project, ProjectInput, ProjectTask, TaskDraft } from './types';
+import type { WorkProject, Project, ProjectInput, ProjectTask, TaskDraft } from './types';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { CompactContext, FileChange, FileView, MemoryGraph, MemoryInput, MemoryRecord, MemoryScope, MemoryStateChange, MemorySummary, ReconcileCandidate, ReconcileSelection, Repository, RepositoryInput, Topic, TopicInput, TopicTask, Workspace } from './types';
 import type { AppSettings, CodexCliInfo, SettingsInput, ServiceInput, ConnectionTest, ArchiveStatus, RuleClient, RuleResult, RuleScope } from './types';
@@ -21,7 +21,7 @@ export function saveProject(input: ProjectInput): Promise<Project> {
   return invoke('project_save', { input });
 }
 
-export function listProjects(): Promise<Project[]> {
+export function listProjects(): Promise<WorkProject[]> {
   return invoke('project_list');
 }
 
@@ -29,14 +29,15 @@ export function projectTasks(projectId: string): Promise<ProjectTask[]> {
   return invoke('project_tasks', { projectId });
 }
 
-export function saveProjectTask(projectId: string, taskId: string | null, input: TaskDraft): Promise<void> {
-  return invoke('save_project_task', { projectId, taskId, input });
+export function taskConditions(task: ProjectTask) {
+  return { expectedTaskRevision: task.taskRevision, expectedPlanRevision: task.planRevision, requestId: crypto.randomUUID() };
 }
-
-export function acceptProjectTask(projectId: string, taskId: string): Promise<void> {
-  return invoke('accept_project_task', { projectId, taskId });
+export function saveProjectTask(projectId: string, task: ProjectTask | null, input: TaskDraft): Promise<void> {
+  return invoke('save_project_task', { projectId, taskId: task?.id ?? null, input, conditions:task ? taskConditions(task) : null });
 }
-
+export function projectDecision(task: ProjectTask, action: string, reason='', issue?: string, stage?: ProjectTask['stages'][number], progress?:number): Promise<void> {
+  return invoke('project_decision', { projectId: task.projectId, taskId:task.id, action, reason, issue, stageId:stage?.id, progress, conditions:{...taskConditions(task),expectedAssignmentId:stage?.assignmentId} });
+}
 export function repositoryAdd(input: RepositoryInput): Promise<Repository> {
   return invoke('repository_add', { input });
 }

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Local Markdown workbench",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-close", "core:window:allow-destroy", "core:window:allow-hide", "dialog:allow-open", "dialog:allow-save", "opener:default", "autostart:default"]
+  "permissions": ["core:default", "core:window:allow-close", "core:window:allow-destroy", "core:window:allow-hide", "dialog:allow-open", "dialog:allow-ask", "dialog:allow-save", "opener:default", "autostart:default"]
 }

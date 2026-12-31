@@ -208,6 +208,7 @@ pub struct ServiceCredentials {
 }
 
 pub struct SettingsStore {
+    load_error:Option<String>,
     path: PathBuf,
     legacy_keyring_service: String,
     keys: EncryptedKeys,
@@ -215,14 +216,7 @@ pub struct SettingsStore {
 }
 
 impl SettingsStore {
-    pub fn load(data_dir: &Path, default_codex_dir: PathBuf) -> Result<Self, String> {
-        fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
-        let path = data_dir.join("services.json");
-        let config = match fs::read_to_string(&path) {
-            Ok(json) => {
-                serde_json::from_str(&json).map_err(|e| format!("API 配置格式错误：{e}"))?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppConfig {
+    fn defaults(default_codex_dir:PathBuf)->AppConfig{AppConfig {
                 chat: ServiceConfig {
                     provider: Some(ServiceProvider::Openai),
                     base_url: "https://api.openai.com/v1".into(),
@@ -249,7 +243,19 @@ impl SettingsStore {
                 antigravity_cli: CliSettings::default(),
                 repository_mode: default_repository_mode(),
                 repository_roots: Vec::new(),
-            },
+            }}
+    pub(crate) fn disabled(data_dir:&Path,error:String)->Self{
+       Self{config:Self::defaults(crate::codex::default_codex_directory()),path:data_dir.join("services.json"),keys:EncryptedKeys::new(data_dir),legacy_keyring_service:String::new(),load_error:Some(error)}
+    }
+    fn ready(&self)->Result<(),String>{match &self.load_error{Some(e)=>Err(e.clone()),None=>Ok(())}}
+    pub fn load(data_dir: &Path, default_codex_dir: PathBuf) -> Result<Self, String> {
+        fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+        let path = data_dir.join("services.json");
+        let config = match fs::read_to_string(&path) {
+            Ok(json) => {
+                serde_json::from_str(&json).map_err(|e| format!("API 配置格式错误：{e}"))?
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::defaults(default_codex_dir),
             Err(error) => return Err(format!("无法读取 API 配置：{error}")),
         };
         let scope = blake3::hash(
@@ -261,6 +267,7 @@ impl SettingsStore {
         );
         Ok(Self {
             path,
+            load_error:None,
             keys: EncryptedKeys::new(data_dir),
             legacy_keyring_service: format!("app.aimemory.desktop.{}", &scope.to_hex()[..16]),
             config,
@@ -268,6 +275,7 @@ impl SettingsStore {
     }
 
     pub fn view(&self) -> Result<SettingsView, String> {
+        self.ready()?;
         Ok(self.config.clone())
     }
 
@@ -276,6 +284,7 @@ impl SettingsStore {
     }
 
     pub fn update(&mut self, mut input: UpdateSettings) -> Result<SettingsView, String> {
+        self.ready()?;
         let chat = validate_service(&input.chat, self.config.chat.has_api_key)?;
         let embedding = validate_service(&input.embedding, self.config.embedding.has_api_key)?;
         for (supplied, next, current) in [
@@ -399,6 +408,7 @@ impl SettingsStore {
     }
 
     pub(crate) fn apply_import(&mut self, mut next: AppConfig) -> Result<SettingsView, String> {
+        self.ready()?;
         next.archive_sources = validate_archive_settings(
             &next.codex_directory,
             &next.harness_directory,

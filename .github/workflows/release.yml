@@ -9,7 +9,7 @@ on:
       releaseTag:
         description: Release tag matching the project version
         required: true
-        default: v0.3.3
+        default: v0.3.4
         type: string
 
 permissions:
@@ -121,17 +121,17 @@ jobs:
           assert.equal(installers.length, 1, 'Expected one installer for this target');
           for (const path of installers) copyFileSync(path, join('release-assets', basename(path)));
           JS
-      - name: Verify Windows in-place upgrade from v0.3.2
+      - name: Verify Windows in-place upgrade from v0.3.3
         if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 5
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'KnowTrace_0.3.2_x64-setup.exe'
-          Invoke-WebRequest 'https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64-setup.exe' -OutFile $baseline
-          if ((Get-FileHash $baseline).Hash -ne '0cc64abb495b8e230a95e8831a601cd759cd5c1294faf2c98f01a74b05be7604') {
-            throw 'Unexpected v0.3.2 installer checksum'
+          $baseline = Join-Path $env:RUNNER_TEMP 'KnowTrace_0.3.3_x64-setup.exe'
+          Invoke-WebRequest 'https://github.com/guo-straw/KnowTrace/releases/download/v0.3.3/KnowTrace_0.3.3_x64-setup.exe' -OutFile $baseline
+          if ((Get-FileHash $baseline).Hash -ne 'c6ea83b3baa093e5b06a4a0450bbce2fb27e61ca7ec66e651c7d0f3a72a3509a') {
+            throw 'Unexpected v0.3.3 installer checksum'
           }
 
           function Invoke-KnowTraceSetup($installer, $options) {
@@ -142,7 +142,7 @@ jobs:
           $location = Join-Path $env:RUNNER_TEMP 'KnowTrace upgrade check'
           Invoke-KnowTraceSetup $baseline "/S /D=$location"
           $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KnowTrace'
-          if ((Get-ItemProperty $registration).DisplayVersion -ne '0.3.2') { throw 'Baseline install did not complete' }
+          if ((Get-ItemProperty $registration).DisplayVersion -ne '0.3.3') { throw 'Baseline install did not complete' }
 
           $data = Join-Path $env:APPDATA 'app.aimemory.desktop'
           New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -150,7 +150,7 @@ jobs:
           Set-Content -Path $marker -Value 'preserve user data'
           $executable = Join-Path $location 'knowtrace.exe'
           node scripts/test-windows-upgrade.mjs baseline $executable $data
-          if ($LASTEXITCODE -ne 0) { throw 'The 0.3.2 memory fixture failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'The 0.3.3 memory fixture failed' }
           Set-ItemProperty -Path $registration -Name 'UninstallString' -Value ('"' + (Join-Path $location 'uninstall-disabled-for-test.exe') + '"')
 
           $candidate = (Resolve-Path "release-assets/KnowTrace_$($env:RELEASE_VERSION)_x64-setup.exe").Path
@@ -186,21 +186,25 @@ jobs:
           RELEASE_TAG: ${{ needs.version.outputs.tag }}
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
+          for file in "KnowTrace_${RELEASE_VERSION}_aarch64.dmg" "KnowTrace_${RELEASE_VERSION}_x64.dmg" "KnowTrace_${RELEASE_VERSION}_x64-setup.exe"; do
+            test -s "release-assets/$file"
+          done
           cat > release-notes.md <<'NOTES'
           ## 本次更新
 
-          - 修复旧 Git 仓库能检索记忆，却无法创建项目任务的问题。只接入 Git 即可使用任务功能。
-          - 在「项目任务」中选择尚未绑定目录的 Git 仓库，点击「关联目录并新建任务」，选择对应的本地目录即可创建任务。
-          - AI 通过 MCP 首次创建任务时，知迹会根据当前目录的 Git 远程地址匹配已接入的仓库，自动关联本地仓库根目录。仅查询任务不会创建项目。
-          - 任务页会自动显示 MCP 新建的项目和任务。同一仓库的多个本地副本共享 Git 记忆，任务和进度按项目分别保存。
+          - 在「项目任务」登记工作目录即可开始。没有 Git、记忆库或模型配置，也能创建、领取、交接和验收任务。
+          - 任务与记忆库分开保存。可以核对计划修订、查看进度和验收历史，退回或重开时保留原决定。
+          - 在「项目设置」分别控制项目检索、自动归档和复盘权限。未授权时跳过归档，已失效的回执不会转交模型。
+          - 在「项目改进」从任务报告或验收记录提炼经验，导入人工盲评结果，核对候选规则和试点效果。建议按项目启用，支持暂停和撤回。
+          - 支持独立备份、隔离恢复和旧库报告对照。可通过 MCP 的 `get_review_hints` 读取适用于当前任务的检查建议。
 
-          ## 安装与升级
+          ## 从旧版升级
 
-          - Windows 直接运行安装程序，沿用原目录覆盖升级。若提示知迹正在运行，可从系统托盘选择「完全退出」。
-          - macOS 先完全退出知迹，打开 DMG 后把 KnowTrace 拖到「应用程序」，选择「替换」。
-          - 升级沿用原有记忆库、模型配置、主题配置和归档进度。
+          1. 先备份旧库并完全退出旧版。Windows 运行安装包覆盖升级，macOS 打开 DMG，将 KnowTrace 拖到「应用程序」并替换。
+          2. 有旧任务时，打开「项目任务 → 迁移核对」，选择旧库目录并核对任务、阶段、报告和交接。确认旧端已停止写入后再导入。仅在确认是同机可信旧库时勾选沿用领取。
+          3. 在「项目设置」确认记忆资源和授权，再更新助手接入规则。单独导入任务不会恢复记忆授权。以后请分别备份项目和记忆库。
 
-          安装包支持 macOS Apple 芯片、macOS Intel 和 Windows x64。macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装包未签名。
+          macOS Apple 芯片和 Intel 安装包使用临时签名，未经 Apple 公证。Windows x64 安装包未签名。
           NOTES
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
